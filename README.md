@@ -1,0 +1,60 @@
+# RibbonKit Rust
+
+Milestone 0 is a Windows-first evaluation of upstream GPUI for a reusable, cross-platform ribbon. The workspace contains one unpublished technical showcase. The ribbon library, Office themes and Studio are pending a foundation review.
+
+## Run on Windows
+
+Use stable MSVC Rust with rustfmt and Clippy, Desktop development with C++ and a Windows 10 or 11 SDK including the x64 `fxc.exe` shader compiler for release builds. A Direct3D 11 capable GPU and driver are the intended baseline. CMake, LLVM and PresentMon are optional for this app.
+
+Run these commands in PowerShell at the repository root.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+cargo run --locked -p showcase
+cargo run --locked --release -p showcase
+```
+
+Close the first window before running the next command. Add `--offline` to Cargo commands on a populated cache. For a first download on x64 Windows with network access use `cargo fetch --locked --target x86_64-pc-windows-msvc`. GPUI arrives through Cargo. No global installation is needed.
+
+The session helper finds Rust in the default rustup location and reuses an existing local registry under `target/cargo-home` unless you already set CARGO_HOME. Fresh clones use Cargo's regular cache. In a shell without script support, this checkout can use the following instead.
+
+```powershell
+$env:Path = "$HOME\.cargo\bin;$env:Path"
+$env:CARGO_HOME = "$PWD\target\cargo-home"
+cargo run --offline --locked --release -p showcase
+```
+
+## Explore
+
+| Page or shortcut | What to try |
+| --- | --- |
+| Ctrl+1 · Motion & layers | Ctrl+R plays or reverses the 900 ms transition. The last panel reports render intervals. |
+| Ctrl+2 · Scrolling | Scroll horizontally, vertically or diagonally over the grid. Watch the input units and use Reset position. |
+| Ctrl+3 · Typography | Compare scripts, font fallback and baseline measurements. Mirror the sample rows. |
+| Ctrl+4 · Window & effects | Choose a backdrop. Try Escape, a second click, outside click and switching windows. The OS controls the final material. |
+| Ctrl+D | Switch between the showcase light and dark palettes. |
+| Tab / Shift+Tab / Enter / Space | Traverse and activate controls. Focus cycles inside the open backdrop list. |
+| `cargo run --locked -p showcase -- --native` | Compare system chrome with the default custom Windows caption. |
+
+## Verify
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace
+cargo test --locked --workspace --release
+cargo build --locked --workspace
+cargo build --locked --workspace --release
+cargo run --locked -p showcase --features visual-tests -- --capture
+```
+
+The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
+
+## Project notes
+
+- [M0 findings, architecture and manual checks](docs/m0.md)
+- [Laptop results and profiling instructions](docs/performance.md)
+- [Feature parity and roadmap](docs/roadmap.md)
+- [Dependencies, licensing and generated files](docs/development.md)
+
+The repository's [MIT license](LICENSE) covers RibbonKit's own code. Review redistribution requirements before shipping binaries.
