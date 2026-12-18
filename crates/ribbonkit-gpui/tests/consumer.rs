@@ -1,0 +1,288 @@
+//! A separate GPUI consumer using only the published surface.
+use gpui::{
+    App, Context, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    Window, div, prelude::*,
+};
+use ribbonkit_core::{
+    Activation, Command, CommandHost, CommandId, CommandKind, ControlSize, Group, GroupLayout,
+    Launcher, Placement, RibbonDefinition, RibbonDraft, RibbonSession, Tab, Target, Update,
+};
+use ribbonkit_gpui::{Ribbon, RibbonOptions, RibbonResources, SelectionChanged};
+use ribbonkit_themes::{Direction, Office2024};
+use std::sync::Arc;
+
+fn definition() -> Arc<RibbonDefinition> {
+    let mut bold = Command::new("format.bold", "Bold", CommandKind::Toggle);
+    bold.label.localization_key = Some("commands.bold".into());
+    let paste = Command::new("edit.paste", "Paste", CommandKind::Action);
+    let mut large = Placement::new("bold.primary", bold.id.clone());
+    large.icon = Some("bold".into());
+    let mut small = Placement::new("bold.favorite", bold.id.clone());
+    small.size = ControlSize::Small;
+    small.icon = Some("bold".into());
+    let mut medium = Placement::new("paste.favorite", paste.id.clone());
+    medium.size = ControlSize::Medium;
+    medium.icon = Some("paste".into());
+    let mut font = Group::new("group.font", "Font");
+    font.layout = GroupLayout::Columns;
+    font.items = vec![large, small, medium];
+    let mut launcher = Launcher::new("font.launcher", "More font options");
+    launcher.visible = true;
+    font.launcher = Some(launcher);
+    let mut home = Tab::new("tab.home", "Home");
+    home.groups.push(font);
+    Arc::new(
+        RibbonDraft {
+            commands: vec![bold, paste],
+            tabs: vec![home, Tab::new("tab.view", "View")],
+        }
+        .build()
+        .unwrap(),
+    )
+}
+
+struct Editor {
+    ribbon: Entity<Ribbon>,
+    selections: Vec<SelectionChanged>,
+    clicks: Vec<String>,
+    binding: &'static str,
+    executions: Vec<&'static str>,
+}
+
+impl Editor {
+    fn new(definition: Arc<RibbonDefinition>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let options = RibbonOptions::try_new("editor", "Document commands")
+            .unwrap()
+            .theme(Office2024::default().resolve())
+            .direction(Direction::Ltr)
+            .resources(
+                RibbonResources::new("en-US")
+                    .icon("bold", "editor/bold.svg")
+                    .icon("paste", "editor/paste.svg"),
+            )
+            .fallback_focus(cx.focus_handle());
+        let editor = cx.weak_entity();
+        let ribbon = cx.new(|cx| {
+            Ribbon::new(
+                RibbonSession::new(definition),
+                options,
+                window,
+                cx,
+                move |activation, window, app| {
+                    let _ = editor.update(app, |editor, cx| {
+                        activation.deliver(&mut Host { editor, window, cx });
+                        cx.notify();
+                    });
+                },
+            )
+        });
+        cx.subscribe(&ribbon, |this, _, event: &SelectionChanged, _| {
+            this.selections.push(event.clone());
+        })
+        .detach();
+        Self {
+            ribbon,
+            selections: Vec::new(),
+            clicks: Vec::new(),
+            binding: "original",
+            executions: Vec::new(),
+        }
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.ribbon.clone())
+    }
+}
+
+struct Host<'a> {
+    editor: &'a mut Editor,
+    window: &'a mut Window,
+    cx: &'a mut App,
+}
+
+impl CommandHost for Host<'_> {
+    type Binding = &'static str;
+
+    fn on_click(&mut self, activation: &Activation) {
+        self.editor.clicks.push(activation.placement.to_string());
+        if activation.checked == Some(true) {
+            self.editor.binding = "replacement";
+            self.editor.ribbon.update(self.cx, |r, cx| {
+                assert_eq!(
+                    r.session()
+                        .placement_state(&"bold.favorite".into())
+                        .unwrap()
+                        .checked,
+                    Some(true)
+                );
+                assert!(
+                    r.apply(
+                        [Update::Enabled(Target::Command("edit.paste".into()), false)],
+                        self.window,
+                        cx
+                    )
+                    .unwrap()
+                );
+            });
+        }
+    }
+
+    fn resolve(&self, _: &CommandId) -> Option<Self::Binding> {
+        Some(self.editor.binding)
+    }
+    fn can_execute(&self, _: &Self::Binding) -> bool {
+        true
+    }
+    fn execute(&mut self, binding: Self::Binding) {
+        self.editor.executions.push(binding);
+    }
+}
+
+fn edge(cx: &mut VisualTestContext, key: &'static str, down: bool) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    if down {
+        cx.simulate_event(KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        });
+    } else {
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+}
+
+fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
+    cx.update(|window, app| {
+        let ribbon = editor.read(app).ribbon.clone();
+        assert!(ribbon.update(app, |r, cx| r.focus_entry(window, cx)));
+        window.focus_next(app);
+    });
+    cx.run_until_parked();
+}
+
+#[test]
+fn real_key_input_delivers_once_and_permits_rebinding_and_immediate_host_writes() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    focus_first_item(&editor, cx);
+    edge(cx, "enter", true);
+    cx.update(|_, app| assert!(editor.read(app).clicks.is_empty()));
+    edge(cx, "enter", false);
+    cx.update(|window, app| {
+        let e = editor.read(app);
+        assert_eq!(e.clicks, ["bold.primary"]);
+        assert_eq!(e.executions, ["replacement"]);
+        assert!(
+            !e.ribbon
+                .read(app)
+                .session()
+                .placement_state(&"paste.favorite".into())
+                .unwrap()
+                .enabled
+        );
+        window.focus_next(app);
+        window.focus_next(app); // Skip disabled Paste and reach the event-only launcher.
+    });
+    cx.run_until_parked();
+    edge(cx, "space", true);
+    edge(cx, "space", false);
+    cx.update(|_, app| {
+        assert_eq!(editor.read(app).clicks, ["bold.primary", "font.launcher"]);
+        assert_eq!(editor.read(app).executions, ["replacement"]);
+    });
+}
+
+#[test]
+fn selection_events_describe_final_state_and_sibling_sessions_are_independent() {
+    let mut app = TestAppContext::single();
+    let shared = definition();
+    let (other, _) = app.add_window_view(|w, cx| Editor::new(shared.clone(), w, cx));
+    let (first, cx) = app.add_window_view(|w, cx| Editor::new(shared, w, cx));
+    let home = Target::Tab("tab.home".into());
+    cx.update(|window, app| {
+        let ribbon = first.read(app).ribbon.clone();
+        ribbon.update(app, |r, cx| {
+            assert!(
+                !r.apply(
+                    [
+                        Update::Visible(home.clone(), false),
+                        Update::Visible(home.clone(), true)
+                    ],
+                    window,
+                    cx
+                )
+                .unwrap()
+            );
+            assert!(
+                r.apply([Update::Visible(home.clone(), false)], window, cx)
+                    .unwrap()
+            );
+            assert!(r.select_tab("tab.home".into(), window, cx).is_err());
+            assert!(r.apply([Update::Visible(home, true)], window, cx).unwrap());
+            assert!(!r.select_tab("tab.view".into(), window, cx).unwrap());
+            assert!(r.select_tab("tab.home".into(), window, cx).unwrap());
+            r.set_resources(
+                RibbonResources::new("id-ID").text("commands.bold", "Tebal"),
+                window,
+                cx,
+            );
+            r.set_direction(Direction::Rtl, cx);
+            r.set_name("Perintah", cx).unwrap();
+            assert!(r.set_name(" ", cx).is_err());
+        });
+    });
+    cx.update(|_, app| {
+        let events = &first.read(app).selections;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].previous, Some("tab.home".into()));
+        assert_eq!(events[0].current, Some("tab.view".into()));
+        assert_eq!(events[1].previous, events[0].current);
+        assert_eq!(events[1].current, events[0].previous);
+        assert!(other.read(app).selections.is_empty());
+        assert!(first.read(app).clicks.is_empty());
+    });
+}
+
+#[test]
+fn replacement_and_suspension_cancel_a_pending_activation() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    for replace in [true, false] {
+        focus_first_item(&editor, cx);
+        edge(cx, "enter", true);
+        cx.update(|window, app| {
+            let ribbon = editor.read(app).ribbon.clone();
+            ribbon.update(app, |r, cx| {
+                if replace {
+                    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+                    draft.tabs[0].groups[0].items[0].command = "edit.paste".into();
+                    r.replace_definition(draft.build().unwrap(), window, cx);
+                } else {
+                    r.set_suspended(true, window, cx);
+                    assert!(!r.focus_entry(window, cx));
+                }
+            });
+        });
+        cx.run_until_parked();
+        edge(cx, "enter", false);
+        cx.update(|_, app| assert!(editor.read(app).clicks.is_empty()));
+    }
+}
+
+#[test]
+fn the_sink_and_window_observer_do_not_keep_a_closed_editor_alive() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    let ribbon = cx.update(|_, app| editor.read(app).ribbon.clone());
+    let weak_editor = editor.downgrade();
+    let weak_ribbon = ribbon.downgrade();
+    drop(editor);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(weak_editor.upgrade().is_none());
+    drop(ribbon);
+    cx.cx.update(|_| {});
+    assert!(weak_ribbon.upgrade().is_none());
+}

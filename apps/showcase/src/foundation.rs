@@ -2,6 +2,7 @@
 //! sample buttons. Adaptive group layout and reusable presenters come later.
 mod accessible;
 mod demo;
+mod preview;
 use crate::{Page, Palette, Showcase, eyebrow};
 use accessible::Control;
 use demo::{Demo, Setting};
@@ -9,6 +10,7 @@ use gpui::{
     App, Context, Div, FocusHandle, FontWeight, Rgba, Role, SharedString, Stateful, Toggled,
     Window, div, prelude::*, px, rgb, svg, transparent_black,
 };
+pub(crate) use preview::Assets;
 use ribbonkit_core::{Group, Input, PlacementId, PlacementRef, Tab, Target};
 use ribbonkit_themes::{ButtonState, ControlSize, Rgb};
 
@@ -26,6 +28,7 @@ fn toggle(value: bool) -> Toggled {
 
 pub(super) struct Foundation {
     demo: Demo,
+    mounted: Option<gpui::Entity<ribbonkit_gpui::Ribbon>>,
     focus: Vec<(Target, FocusHandle)>,
 }
 
@@ -45,7 +48,11 @@ impl Foundation {
                 }
             }
         }
-        Self { demo, focus }
+        Self {
+            demo,
+            focus,
+            mounted: None,
+        }
     }
 
     fn handle(&self, key: &Target) -> &FocusHandle {
@@ -71,8 +78,11 @@ impl Foundation {
         window.focus(neighbor.map_or(fallback, |(_, h)| h), cx);
     }
 
-    pub fn set_dark(&mut self, dark: bool) {
+    pub fn set_dark(&mut self, dark: bool, window: &mut Window, cx: &mut App) {
         self.demo.set_dark(dark);
+        if let Some(ribbon) = &self.mounted {
+            ribbon.update(cx, |r, cx| r.set_theme(self.demo.theme.clone(), window, cx));
+        }
     }
 
     #[cfg(feature = "visual-tests")]
@@ -283,9 +293,33 @@ impl Foundation {
     }
 
     fn preview(&self, cx: &Context<Showcase>) -> Div {
-        let s = &self.demo.session;
         let c = self.demo.theme.colors();
         let m = self.demo.theme.metrics();
+        let frame = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .bg(color(c.surround))
+            .rounded(px(m.body_radius))
+            .overflow_hidden()
+            .border_1()
+            .border_color(color(c.body_border))
+            .child(
+                self.row()
+                    .h(px(30.))
+                    .justify_center()
+                    .gap_2()
+                    .bg(color(c.title_background))
+                    .text_color(color(c.title_text))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(crate::logo(15., color(c.title_text)))
+                    .child("Project brief"),
+            );
+        if let Some(ribbon) = &self.mounted {
+            return frame.child(ribbon.clone());
+        }
+        let s = &self.demo.session;
         let selected = s
             .selected_tab()
             .and_then(|id| s.definition().tab(id))
@@ -323,27 +357,7 @@ impl Foundation {
             };
             body = body.child(div().text_size(px(13.)).child(hint));
         }
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .bg(color(c.surround))
-            .rounded(px(m.body_radius))
-            .overflow_hidden()
-            .border_1()
-            .border_color(color(c.body_border))
-            .child(
-                self.row()
-                    .h(px(30.))
-                    .justify_center()
-                    .gap_2()
-                    .bg(color(c.title_background))
-                    .text_color(color(c.title_text))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(crate::logo(15., color(c.title_text)))
-                    .child("Project brief"),
-            )
+        frame
             .child(
                 self.row()
                     .px_2()
@@ -384,7 +398,8 @@ impl Showcase {
 
     fn option(&self, option: Setting, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let demo = &self.foundation.demo;
-        let on = demo.selected(option);
+        let session = self.foundation.session(cx);
+        let on = demo.selected_for(option, session);
         let (key, label) = match option {
             Setting::Language => ("language", "Bold / Tebal".to_owned()),
             Setting::Direction => ("direction", "RTL".into()),
@@ -393,7 +408,7 @@ impl Showcase {
             Setting::Title => ("title", "Color title".into()),
             Setting::Disable => ("disable", "Disable Bold".into()),
             Setting::Check => ("check", "Check Bold".into()),
-            Setting::TabVisibility => ("visibility", demo.tab_action()),
+            Setting::TabVisibility => ("visibility", demo.tab_action(session)),
         };
         let id = SharedString::from(format!("foundation.{key}"));
         div()
@@ -423,7 +438,7 @@ impl Showcase {
             .focus_visible(move |s| s.border_color(p.text))
             .child(label)
             .on_click(cx.listener(move |this, _, w, cx| {
-                if this.page == Page::Foundation && this.foundation.demo.toggle(option) {
+                if this.page == Page::Foundation && this.foundation.toggle(option, w, cx) {
                     this.foundation_changed(w, cx);
                 }
             }))
@@ -431,17 +446,28 @@ impl Showcase {
 
     pub(super) fn foundation_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         use Setting::*;
+        let preview = self.foundation.mounted.is_some();
+        let heading = if preview {
+            "Ribbon preview"
+        } else {
+            "Ribbon foundations"
+        };
         let demo = &self.foundation.demo;
         let c = demo.theme.colors();
         let m = demo.theme.metrics();
-        let last = demo.last.as_deref().unwrap_or("None");
-        let checked = demo.bold().checked == Some(true);
-        let summary = match demo.executions {
+        let last = demo.log.last.as_deref().unwrap_or("None");
+        let checked = demo.bold(self.foundation.session(cx)).checked == Some(true);
+        let summary = match demo.log.executions {
             1 => "1 execution".to_owned(),
             n => format!("{n} executions"),
         };
+        let row_label = if preview && m.minimum_target() > 0. {
+            "Min row"
+        } else {
+            "Row"
+        };
         let dimensions = format!(
-            "Row {:.0}   /   Icons {:.0}, {:.0} px",
+            "{row_label} {:.0}   /   Icons {:.0}, {:.0} px",
             m.groups_row_height(0.),
             m.icon_size(ControlSize::Small),
             m.icon_size(ControlSize::Large)
@@ -480,7 +506,7 @@ impl Showcase {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(if preview { 6. } else { 12. }))
             .text_size(px(13.))
             .child(
                 div()
@@ -493,10 +519,10 @@ impl Showcase {
                             .id("heading")
                             .role(Role::Heading)
                             .aria_level(1)
-                            .aria_label("Ribbon foundations")
+                            .aria_label(heading)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(24.))
-                            .child("Ribbon foundations"),
+                            .child(heading),
                     )
                     .child(
                         div()

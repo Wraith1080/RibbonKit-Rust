@@ -105,6 +105,26 @@ The old executable also ran slower than its original baseline. Relative to M0 in
 
 Three trials per build leave uncertainty about small differences. Carry forward the resize cost and long callback gaps for M2. Record actual presentation timing if a pause is visible. The active workloads exercise the original M0 pages with the new navigation present. The Foundations measurement covers idle behavior only. Benchmark active ribbon interactions when real controls exist.
 
+## M2-B preview idle check
+
+On 18 December 2026 the ordinary release build of the M2-B worktree based on `59e352f` ran on AC at 125% on the reference ThinkPad. All three fresh processes reported hardware Intel(R) Graphics, driver 32.0.101.8804. The release executable's SHA-256 was `134AB343265243ED733D0EB5480CBEBA85753D36884B2BF56394106C7B15D759`.
+
+```powershell
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -Workload foundation -ExpectedAdapter 'Intel(R) Graphics' -M2Preview -RunName m2b-preview-01 -Repeat 3
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+```
+
+Use a new run name when repeating. The preview switch adds `--m2-preview` to the showcase arguments and a separate suffix to the logs. The default workload and M1 history stay intact.
+
+| Trial | Observation (s) | Root renders | Sample time (s) | Process CPU | Working set (MiB) | Private (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.013 | 0 | 5.010 | 0.117% | 99.4 | 67.7 |
+| 2 | 6.005 | 0 | 5.003 | 0.059% | 101.8 | 70.3 |
+| 3 | 6.005 | 0 | 5.007 | 0.020% | 99.1 | 67.5 |
+
+This checks the showcase root while the mounted ribbon is idle. The probe does not count child view renders separately, measure GPU utilization or establish long-term memory behavior. Retain the matched M0/M1 comparison above for motion, scrolling and resize until [M2-G](m2.md#integrated-gpu-acceptance).
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

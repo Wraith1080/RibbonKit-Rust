@@ -1,6 +1,6 @@
 # RibbonKit Rust
 
-The workspace contains a framework-independent ribbon model, an Office 2024 theme library and a Windows-first GPUI technical showcase. RibbonKit WPF is the primary reference for the Rust port. All three packages are unpublished.
+The workspace contains a framework-independent ribbon model, an Office 2024 theme library, a reusable GPUI view and a Windows-first showcase. RibbonKit WPF is the primary reference for the Rust port. All four packages are unpublished.
 
 ## Author a ribbon
 
@@ -13,6 +13,10 @@ Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](c
 `Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.
 
 Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text shaper and icon availability. Call `theme.metrics().layout(&session, &mut measurer)?` to obtain natural sizes and logical rectangles for the visible headers and selected groups. On resize use `theme.metrics().frame(&plan, width)` to recalculate viewports. Use `rect.left(direction, width)` to mirror coordinates at the host boundary. The [layout tests](crates/ribbonkit-themes/tests/layout.rs) demonstrate both densities with deterministic text extents. The current Ctrl+5 page still uses its M1 diagnostic geometry.
+
+## Mount the GPUI preview
+
+The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See the [M2-B implementation notes](docs/m2.md#m2-b-gpui-preview) for current limits.
 
 ## Resolve Office 2024 appearance
 
@@ -62,9 +66,17 @@ cargo run --offline --locked --release -p showcase
 
 ## Try the ribbon model
 
+The default Ctrl+5 page uses the M1 diagnostic. To try the M2 controls instead, run the following command and press **Ctrl+5**.
+
+```powershell
+cargo run --offline --locked -p showcase -- --m2-preview
+```
+
+Look for **Ribbon preview**. Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. The View tab's launcher records a click with no command execution. Switching pages preserves the session. Full directional navigation and narrow-window scrolling are still planned.
+
 On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
 
-Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Switch **Bold / Tebal**, **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band. This page demonstrates the public APIs with sample buttons. Reusable ribbon controls start in M2.
+Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Switch **Bold / Tebal**, **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band.
 
 ## Verify
 
@@ -80,13 +92,14 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL.
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL. Append `--m2-preview` to capture the reusable controls under `artifacts/m2-preview` and check the marker, icons and checked fills.
 
 On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It closes the test window when finished.
 
 ```powershell
 cargo build --locked -p showcase
 .\scripts\Test-Foundation.ps1
+.\scripts\Test-Foundation.ps1 -M2Preview -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 ```
 
 Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer.

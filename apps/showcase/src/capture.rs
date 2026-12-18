@@ -6,11 +6,16 @@ use std::{path::Path, time::Instant};
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 560;
 
-pub fn run(foundation: bool) {
+pub fn run(foundation: bool, m2: bool) {
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
-    gpui::Application::new_inaccessible(gpui_platform::current_platform(false))
-        .with_quit_mode(QuitMode::LastWindowClosed)
+    let app = gpui::Application::new_inaccessible(gpui_platform::current_platform(false));
+    let app = if m2 {
+        app.with_assets(crate::foundation::Assets)
+    } else {
+        app
+    };
+    app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
             let (scene_width, scene_height) = if foundation {
@@ -36,6 +41,9 @@ pub fn run(foundation: bool) {
                 move |window, cx| {
                     cx.new(|cx| {
                         let mut demo = Showcase::new(window, cx, Instant::now(), true, None);
+                        if m2 {
+                            demo.mount_preview(window, cx);
+                        }
                         demo.preview = Some(size(px(scene_width as f32), px(scene_height as f32)));
                         demo
                     })
@@ -80,11 +88,15 @@ pub fn run(foundation: bool) {
                     handle
                         .update(cx, |this, window, cx| {
                             assert!(this.page == Page::Foundation && this.dark);
-                            this.check_foundation_focus(window, cx);
+                            if !m2 {
+                                this.check_foundation_focus(window, cx);
+                            }
                         })
                         .expect("check focus recovery");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if foundation {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if m2 {
+                    "../../artifacts/m2-preview"
+                } else if foundation {
                     "../../artifacts/foundation"
                 } else {
                     "../../artifacts/dpi"
@@ -109,7 +121,9 @@ pub fn run(foundation: bool) {
                                 this.page = page;
                                 this.rtl = page == Page::Type;
                                 this.dark = page == Page::Window || name == "dark-touch-rtl";
-                                if foundation {
+                                if m2 {
+                                    this.foundation.capture_preview(this.dark, window, cx);
+                                } else if foundation {
                                     this.foundation.capture(this.dark);
                                 }
                                 this.popup = page == Page::Window;
@@ -138,7 +152,9 @@ pub fn run(foundation: bool) {
                         let content = scene.get_pixel(w - 5, h - 5);
                         assert_eq!((sidebar[3], content[3]), (255, 255));
                         assert_ne!(sidebar, content, "missing layout at {percent}%");
-                        if foundation {
+                        if m2 {
+                            verify_preview(&scene, percent, name == "dark-touch-rtl");
+                        } else if foundation {
                             verify_foundation(&scene, percent, name == "dark-touch-rtl");
                         }
                         scene
@@ -153,6 +169,48 @@ pub fn run(foundation: bool) {
             })
             .detach();
         });
+}
+
+// Check representative interiors and the presence of tinted SVGs. Avoid
+// exact glyph comparisons across different Windows rasterizers and scales.
+fn verify_preview(scene: &image::RgbaImage, scale: u32, dark: bool) {
+    let at = |x: u32, y: u32| scene.get_pixel(x * scale / 100, y * scale / 100).0;
+    let (x, y, marker, body, icons) = if dark {
+        (
+            712,
+            186,
+            [0x75, 0xb6, 0xe8, 255],
+            [0x20, 0x20, 0x20, 255],
+            [(671, 246), (579, 263), (539, 263)],
+        )
+    } else {
+        (
+            239,
+            174,
+            [0x2b, 0x57, 0x9a, 255],
+            [255; 4],
+            [(257, 208), (314, 222), (341, 222)],
+        )
+    };
+    assert_eq!(at(430, 236), body);
+    assert!(
+        (y - 4..=y + 4).any(|y| at(x, y) == marker),
+        "preview marker at {scale}%"
+    );
+    for (x, y) in icons {
+        let ink = (x - 7..=x + 7).any(|x| {
+            (y - 7..=y + 7).any(|y| {
+                let red = at(x, y)[0];
+                if dark { red > 160 } else { red < 120 }
+            })
+        });
+        assert!(ink, "missing icon near {x},{y} at {scale}%");
+    }
+    if dark {
+        for x in [569, 650] {
+            assert_eq!(at(x, 250), [0x23, 0x3f, 0x59, 255], "checked at {scale}%");
+        }
+    }
 }
 
 // Sample solid interiors at the minimum logical size. Keep glyph rasterization

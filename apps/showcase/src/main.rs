@@ -167,6 +167,10 @@ impl Showcase {
 
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let changed = self.page != page;
+        if changed {
+            self.foundation
+                .suspend(page != Page::Foundation, window, cx);
+        }
         let popup = std::mem::take(&mut self.popup);
         self.page = page;
         if changed || popup || !self.root.contains_focused(window, cx) {
@@ -180,9 +184,9 @@ impl Showcase {
         self.motion.play(Instant::now());
     }
 
-    fn theme(&mut self, cx: &mut Context<Self>) {
+    fn theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
-        self.foundation.set_dark(self.dark);
+        self.foundation.set_dark(self.dark, window, cx);
         cx.notify();
     }
 
@@ -257,7 +261,7 @@ impl Showcase {
                     .aria_label(if self.dark { "Light mode" } else { "Dark mode" })
                     .border_color(p.line)
                     .child(if self.dark { "Light mode" } else { "Dark mode" })
-                    .on_click(cx.listener(|this, _, _, cx| this.theme(cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.theme(w, cx))),
             )
     }
 }
@@ -338,7 +342,7 @@ impl Render for Showcase {
             .on_action(cx.listener(|this, _: &Previous, window, cx| this.tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close_popup(window, cx)))
             .on_action(cx.listener(|this, _: &Replay, window, cx| this.replay(window, cx)))
-            .on_action(cx.listener(|this, _: &Theme, _, cx| this.theme(cx)))
+            .on_action(cx.listener(|this, _: &Theme, w, cx| this.theme(w, cx)))
             .on_action(
                 cx.listener(|this, _: &ShowMotion, w, cx| this.navigate(Page::Motion, w, cx)),
             )
@@ -403,10 +407,15 @@ fn bind_keys(cx: &mut App) {
 }
 
 fn main() {
+    let m2 = std::env::args().any(|arg| arg == "--m2-preview");
     #[cfg(feature = "visual-tests")]
-    match std::env::args().nth(1).as_deref() {
-        Some("--capture") => return capture::run(false),
-        Some("--capture-foundation") => return capture::run(true),
+    match std::env::args()
+        .skip(1)
+        .find(|arg| arg != "--m2-preview")
+        .as_deref()
+    {
+        Some("--capture") => return capture::run(false, false),
+        Some("--capture-foundation") => return capture::run(true, m2),
         _ => {}
     }
     let started = Instant::now();
@@ -415,12 +424,20 @@ fn main() {
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--native" => custom_chrome = false,
+            "--m2-preview" => {}
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
-            _ => panic!("Use --native or --probe=idle|foundation|motion|scroll|resize"),
+            _ => {
+                panic!("Use --native, --m2-preview or --probe=idle|foundation|motion|scroll|resize")
+            }
         }
     }
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
+    let app = gpui_platform::application();
+    let app = if m2 {
+        app.with_assets(foundation::Assets)
+    } else {
+        app
+    };
+    app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1000.), px(650.)), cx);
@@ -436,7 +453,13 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
-                    cx.new(|cx| Showcase::new(window, cx, started, custom_chrome, workload))
+                    cx.new(|cx| {
+                        let mut this = Showcase::new(window, cx, started, custom_chrome, workload);
+                        if m2 {
+                            this.mount_preview(window, cx);
+                        }
+                        this
+                    })
                 },
             )
             .detach_and_log_err(cx);

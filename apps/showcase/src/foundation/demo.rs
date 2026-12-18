@@ -25,10 +25,9 @@ pub(super) struct Demo {
     pub theme: Theme,
     pub rtl: bool,
     pub indonesian: bool,
-    pub last: Option<String>,
-    pub executions: u32,
+    pub log: ActionLog,
     settings: Office2024,
-    hidden: Option<TabId>,
+    pub hidden: Option<TabId>,
     bold: CommandId,
 }
 
@@ -51,8 +50,7 @@ impl Default for Demo {
             indonesian: false,
             hidden: None,
             bold: "format.bold".into(),
-            last: None,
-            executions: 0,
+            log: ActionLog::default(),
         }
     }
 }
@@ -66,10 +64,8 @@ impl Demo {
         }
     }
 
-    pub fn bold(&self) -> NodeState {
-        self.session
-            .state(&Target::Command(self.bold.clone()))
-            .unwrap()
+    pub fn bold(&self, session: &RibbonSession) -> NodeState {
+        session.state(&Target::Command(self.bold.clone())).unwrap()
     }
 
     pub fn localized(&self, label: &Label) -> Option<&'static str> {
@@ -95,31 +91,35 @@ impl Demo {
             return false;
         };
         if let Some(click) = outcome.activation {
-            click.deliver(self);
+            self.log.deliver(click, &self.session);
             return true;
         }
         outcome.changed
     }
 
     pub fn selected(&self, option: Setting) -> bool {
+        self.selected_for(option, &self.session)
+    }
+
+    pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
             Setting::Language => self.indonesian,
             Setting::Direction => self.rtl,
             Setting::Accent => self.settings.accent.is_some(),
             Setting::Title => self.settings.colored_title,
             Setting::Touch => self.settings.density == Density::Touch,
-            Setting::Disable => !self.bold().enabled,
-            Setting::Check => self.bold().checked == Some(true),
+            Setting::Disable => !self.bold(session).enabled,
+            Setting::Check => self.bold(session).checked == Some(true),
             Setting::TabVisibility => self.hidden.is_some(),
         }
     }
 
-    pub fn tab_action(&self) -> String {
+    pub fn tab_action(&self, session: &RibbonSession) -> String {
         let (verb, id) = match &self.hidden {
             Some(id) => ("Show", id),
-            None => ("Hide", self.session.selected_tab().unwrap()),
+            None => ("Hide", session.selected_tab().unwrap()),
         };
-        let tab = self.session.definition().tab(id).unwrap();
+        let tab = session.definition().tab(id).unwrap();
         format!("{verb} {}", tab.label.fallback)
     }
 
@@ -172,15 +172,34 @@ impl Demo {
     }
 }
 
-impl CommandHost for Demo {
+#[derive(Default)]
+pub(super) struct ActionLog {
+    pub last: Option<String>,
+    pub executions: u32,
+}
+
+impl ActionLog {
+    pub fn deliver(&mut self, click: Activation, session: &RibbonSession) {
+        click.deliver(&mut Commands { log: self, session });
+    }
+}
+
+struct Commands<'a> {
+    log: &'a mut ActionLog,
+    session: &'a RibbonSession,
+}
+
+impl CommandHost for Commands<'_> {
     type Binding = CommandId;
 
     fn on_click(&mut self, a: &Activation) {
-        self.last = Some(a.placement.to_string());
+        self.log.last = Some(a.placement.to_string());
     }
 
     fn resolve(&self, id: &CommandId) -> Option<Self::Binding> {
-        self.eligible(&Target::Command(id.clone()))
+        self.session
+            .state(&Target::Command(id.clone()))
+            .is_ok_and(|s| s.visible && s.enabled)
             .then(|| id.clone())
     }
 
@@ -190,7 +209,7 @@ impl CommandHost for Demo {
 
     fn execute(&mut self, _: Self::Binding) {
         // This host logs actions, including Paste, without touching the clipboard.
-        self.executions += 1;
+        self.log.executions += 1;
     }
 }
 
@@ -215,16 +234,16 @@ mod tests {
             Some(true)
         );
         assert!(demo.input(activate("bold.favorite")));
-        assert_eq!(demo.bold().checked, Some(false));
-        assert_eq!(demo.executions, 2);
+        assert_eq!(demo.bold(&demo.session).checked, Some(false));
+        assert_eq!(demo.log.executions, 2);
         demo.toggle(Setting::Disable);
         demo.toggle(Setting::Check);
         for id in ["bold.primary", "bold.favorite"] {
             assert!(!demo.input(activate(id)));
         }
-        assert_eq!(demo.executions, 2);
-        assert_eq!(demo.last.as_deref(), Some("bold.favorite"));
-        assert_eq!(demo.bold().checked, Some(true));
+        assert_eq!(demo.log.executions, 2);
+        assert_eq!(demo.log.last.as_deref(), Some("bold.favorite"));
+        assert_eq!(demo.bold(&demo.session).checked, Some(true));
         assert_eq!(
             other
                 .session
@@ -235,8 +254,8 @@ mod tests {
         );
         assert!(demo.input(activate("paste.favorite")));
         assert!(demo.input(activate("font.launcher")));
-        assert_eq!(demo.executions, 4);
-        assert_eq!(demo.last.as_deref(), Some("font.launcher"));
+        assert_eq!(demo.log.executions, 4);
+        assert_eq!(demo.log.last.as_deref(), Some("font.launcher"));
     }
 
     #[test]
@@ -264,7 +283,7 @@ mod tests {
         demo.toggle(Setting::TabVisibility);
         assert_eq!(demo.session.selected_index(), Some(1));
         assert!(demo.input(Input::SelectTab("tab.home".into())));
-        assert_eq!(demo.bold().checked, Some(true));
-        assert_eq!(demo.executions, 1);
+        assert_eq!(demo.bold(&demo.session).checked, Some(true));
+        assert_eq!(demo.log.executions, 1);
     }
 }

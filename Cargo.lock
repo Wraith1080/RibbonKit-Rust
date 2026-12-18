@@ -4568,6 +4568,15 @@ name = "ribbonkit-core"
 version = "0.1.0"
 
 [[package]]
+name = "ribbonkit-gpui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "ribbonkit-core",
+ "ribbonkit-themes",
+]
+
+[[package]]
 name = "ribbonkit-themes"
 version = "0.1.0"
 dependencies = [
@@ -4854,6 +4863,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "ribbonkit-core",
+ "ribbonkit-gpui",
  "ribbonkit-themes",
 ]
 

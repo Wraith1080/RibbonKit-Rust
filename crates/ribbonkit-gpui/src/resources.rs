@@ -1,0 +1,230 @@
+use gpui::{App, FocusHandle, SharedString};
+use ribbonkit_core::{Label, Placement, Target};
+use ribbonkit_themes::{Direction, Office2024, Theme};
+use std::{collections::HashMap, fmt, fmt::Write};
+
+/// Host-owned translations and trusted, versioned SVG asset paths.
+/// Empty overrides fall back to the authored content.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RibbonResources {
+    locale: SharedString,
+    text: HashMap<String, SharedString>,
+    names: HashMap<Target, SharedString>,
+    icons: HashMap<String, SharedString>,
+}
+
+impl RibbonResources {
+    pub fn new(locale: impl Into<SharedString>) -> Self {
+        Self {
+            locale: locale.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn locale(&self) -> &str {
+        &self.locale
+    }
+
+    pub fn text(mut self, key: impl Into<String>, value: impl Into<SharedString>) -> Self {
+        self.text.insert(key.into(), value.into());
+        self
+    }
+
+    /// Use the source command for items, the placement for launchers.
+    pub fn accessible_name(mut self, target: Target, value: impl Into<SharedString>) -> Self {
+        self.names.insert(target, value.into());
+        self
+    }
+
+    pub fn icon(mut self, key: impl Into<String>, path: impl Into<SharedString>) -> Self {
+        self.icons.insert(key.into(), path.into());
+        self
+    }
+
+    pub(super) fn label(&self, target: &Target, label: &Label) -> (SharedString, SharedString) {
+        let localized = label
+            .localization_key
+            .as_ref()
+            .and_then(|k| self.text.get(k))
+            .filter(|s| !s.trim().is_empty());
+        let display = localized
+            .cloned()
+            .unwrap_or_else(|| label.fallback.clone().into());
+        let name = self
+            .names
+            .get(target)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| {
+                let name = label.accessible_text(localized.map(|s| s.as_ref()));
+                if name == display.as_ref() {
+                    display.clone()
+                } else {
+                    name.to_owned().into()
+                }
+            });
+        (display, name)
+    }
+
+    pub(super) fn validate_icons(&self, cx: &App) -> Icons {
+        let mut valid = HashMap::new();
+        let paths = self
+            .icons
+            .iter()
+            .filter(|(_, path)| {
+                *valid.entry((*path).clone()).or_insert_with(|| {
+                    !path.trim().is_empty()
+                        && cx
+                            .asset_source()
+                            .load(path)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|data| cx.svg_renderer().parse_svg(&data).is_ok())
+                })
+            })
+            .map(|(key, path)| (key.clone(), path.clone()))
+            .collect();
+        Icons(paths)
+    }
+}
+
+pub(super) struct Icons(HashMap<String, SharedString>);
+
+impl Icons {
+    pub fn resolve(&self, item: &Placement) -> Option<&SharedString> {
+        item.icon_for(item.size)
+            .and_then(|key| self.0.get(key))
+            .or_else(|| item.icon.as_ref().and_then(|key| self.0.get(key)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptionsError {
+    EmptyInstance,
+    EmptyName,
+}
+
+impl fmt::Display for OptionsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EmptyInstance => "ribbon instance key cannot be blank",
+            Self::EmptyName => "ribbon accessible name cannot be blank",
+        })
+    }
+}
+impl std::error::Error for OptionsError {}
+
+/// Give each sibling a distinct, stable instance key, independent of its name.
+pub struct RibbonOptions {
+    pub(super) ids: Ids,
+    pub(super) name: SharedString,
+    pub(super) theme: Theme,
+    pub(super) direction: Direction,
+    pub(super) resources: RibbonResources,
+    pub(super) fallback: Option<FocusHandle>,
+}
+
+impl RibbonOptions {
+    pub fn try_new(instance: &str, name: impl Into<SharedString>) -> Result<Self, OptionsError> {
+        if instance.trim().is_empty() {
+            return Err(OptionsError::EmptyInstance);
+        }
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(OptionsError::EmptyName);
+        }
+        Ok(Self {
+            ids: Ids::new(instance),
+            name,
+            theme: Office2024::default().resolve(),
+            direction: Direction::Ltr,
+            resources: RibbonResources::default(),
+            fallback: None,
+        })
+    }
+    pub fn theme(mut self, value: Theme) -> Self {
+        self.theme = value;
+        self
+    }
+    pub fn direction(mut self, value: Direction) -> Self {
+        self.direction = value;
+        self
+    }
+    pub fn resources(mut self, value: RibbonResources) -> Self {
+        self.resources = value;
+        self
+    }
+    pub fn fallback_focus(mut self, value: FocusHandle) -> Self {
+        self.fallback = Some(value);
+        self
+    }
+}
+
+pub(super) struct Ids {
+    prefix: String,
+    pub root: SharedString,
+    pub strip: SharedString,
+}
+
+impl Ids {
+    fn new(instance: &str) -> Self {
+        let prefix = format!("rk/{}", escape(instance));
+        Self {
+            root: format!("{prefix}/root").into(),
+            strip: format!("{prefix}/strip").into(),
+            prefix,
+        }
+    }
+    pub fn node(&self, kind: &str, id: &str) -> SharedString {
+        format!("{}/{kind}/{}", self.prefix, escape(id)).into()
+    }
+}
+
+fn escape(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => write!(out, "%{byte:02X}").unwrap(),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_are_injective_across_instances_roles_and_unicode() {
+        let ids = Ids::new("x/y");
+        let key = ids.node("placement", "A.%/~é");
+        assert_eq!(key.as_ref(), "rk/x%2Fy/placement/A.%25%2F~%C3%A9");
+        assert_ne!(key, ids.node("tab", "A.%/~é"));
+        assert_ne!(key, Ids::new("x%2Fy").node("placement", "A.%/~é"));
+        assert!(RibbonOptions::try_new(" ", "Ribbon").is_err());
+        assert!(RibbonOptions::try_new("a", "  ").is_err());
+    }
+
+    #[test]
+    fn override_and_translation_are_independent() {
+        let mut label = Label::new("Bold");
+        label.localization_key = Some("bold".into());
+        label.accessible_name = Some("Bold text".into());
+        let key = Target::Command("bold".into());
+        let r = RibbonResources::new("id-ID")
+            .text("bold", "Tebal")
+            .accessible_name(key.clone(), " ");
+        let (display, name) = r.label(&key, &label);
+        assert_eq!(display.as_ref(), "Tebal");
+        assert_eq!(name.as_ref(), "Bold text");
+        let r = r
+            .text("bold", " ")
+            .accessible_name(key.clone(), "Teks tebal");
+        let (display, name) = r.label(&key, &label);
+        assert_eq!(display.as_ref(), "Bold");
+        assert_eq!(name.as_ref(), "Teks tebal");
+    }
+}

@@ -7,6 +7,7 @@ param(
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
     [switch]$Nvidia,
+    [switch]$M2Preview,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$RunName
 )
 $ErrorActionPreference = "Stop"
@@ -42,7 +43,9 @@ foreach ($build in $Profile) {
     if (!(Test-Path -LiteralPath $exe)) { throw "Build $build first." }
     foreach ($case in $cases) {
         $mode = $case.Mode.ToLowerInvariant()
-        $start = [Diagnostics.ProcessStartInfo]::new($exe,"--probe=$mode")
+        $arguments = "--probe=$mode"
+        if ($M2Preview) { $arguments += ' --m2-preview' }
+        $start = [Diagnostics.ProcessStartInfo]::new($exe,$arguments)
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $start.RedirectStandardOutput = $true
@@ -71,6 +74,10 @@ foreach ($build in $Profile) {
             }
             $tag = $device -replace '[^a-zA-Z0-9_-]+','-'
             $stem = Join-Path $folder "$build-$mode-$tag-$($case.Trial)"
+            if ($M2Preview) {
+                $stem += '-m2-preview'
+                $lines.Add('m2_preview=true')
+            }
             $app.Refresh()
             $lines.Add("start $(Get-ShowcaseMemory $app)")
             $cpu = $app.TotalProcessorTime
