@@ -1,0 +1,173 @@
+use crate::{Mode, Office2024};
+
+/// Opaque 8-bit sRGB channels in red, green, blue order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Rgb {
+    pub const BLACK: Self = Self(0, 0, 0);
+    pub const WHITE: Self = Self(255, 255, 255);
+
+    // Match ThemeManager.Mix, including the order of double operations before
+    // Math.Round. The checked washes interpolate encoded channels.
+    fn mix(self, other: Self, amount: f64) -> Self {
+        let channel = |x: u8, y: u8| {
+            let x = f64::from(x);
+            (x + (f64::from(y) - x) * amount).round_ties_even() as u8
+        };
+        Self(
+            channel(self.0, other.0),
+            channel(self.1, other.1),
+            channel(self.2, other.2),
+        )
+    }
+
+    fn luminance(self) -> f64 {
+        // WPF Color.ScR, ScG and ScB are single-precision linear channels.
+        let linear = |byte: u8| {
+            let c = f64::from(byte) / 255.0;
+            let value = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+            f64::from(value as f32)
+        };
+        0.2126 * linear(self.0) + 0.7152 * linear(self.1) + 0.0722 * linear(self.2)
+    }
+
+    /// Contrast between two opaque colors for diagnostics. Never adjusts the palette.
+    pub fn contrast_ratio(self, other: Self) -> f64 {
+        let a = self.luminance();
+        let b = other.luminance();
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+/// Resolved roles from Tokens.Office2024.xaml and its dark overlay.
+/// The transparent strip is composited over the opaque window surround.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colors {
+    pub surround: Rgb,
+    pub tab_strip: Rgb,
+    pub body: Rgb,
+    pub control_surface: Rgb,
+    pub body_border: Rgb,
+    pub group_separator: Rgb,
+    pub primary_text: Rgb,
+    pub secondary_text: Rgb,
+    pub accent: Rgb,
+    pub title_background: Rgb,
+    pub title_text: Rgb,
+    pub selected_tab_text: Rgb,
+    pub selected_tab_underline: Rgb,
+    pub hover: Rgb,
+    pub pressed: Rgb,
+    pub checked: Rgb,
+    /// Resource swatch. See [`Self::button_layers`] for a hovered toggle.
+    pub checked_hover: Rgb,
+}
+
+const BLUE: Rgb = Rgb(0x2b, 0x57, 0x9a);
+
+const LIGHT: Colors = Colors {
+    surround: Rgb::WHITE,
+    tab_strip: Rgb::WHITE,
+    body: Rgb::WHITE,
+    control_surface: Rgb::WHITE,
+    body_border: Rgb(0xe0, 0xe0, 0xe0),
+    group_separator: Rgb(0xe0, 0xe0, 0xe0),
+    primary_text: Rgb(0x1a, 0x1a, 0x1a),
+    secondary_text: Rgb(0x61, 0x61, 0x61),
+    accent: BLUE,
+    title_background: Rgb(0xf3, 0xf3, 0xf3),
+    title_text: Rgb(0x1a, 0x1a, 0x1a),
+    selected_tab_text: BLUE,
+    selected_tab_underline: BLUE,
+    hover: Rgb(0xe6, 0xe6, 0xe6),
+    pressed: Rgb(0xda, 0xda, 0xda),
+    checked: Rgb(0xd9, 0xe1, 0xed),
+    checked_hover: Rgb(0xc4, 0xd0, 0xe3),
+};
+
+const DARK: Colors = Colors {
+    surround: Rgb(0x18, 0x18, 0x18),
+    tab_strip: Rgb(0x18, 0x18, 0x18),
+    body: Rgb(0x20, 0x20, 0x20),
+    control_surface: Rgb(0x20, 0x20, 0x20),
+    body_border: Rgb(0x3a, 0x3a, 0x3a),
+    group_separator: Rgb(0x40, 0x40, 0x40),
+    primary_text: Rgb(0xf2, 0xf2, 0xf2),
+    secondary_text: Rgb(0xb8, 0xb8, 0xb8),
+    title_background: Rgb(0x18, 0x18, 0x18),
+    title_text: Rgb(0xf2, 0xf2, 0xf2),
+    selected_tab_text: Rgb(0x75, 0xb6, 0xe8),
+    selected_tab_underline: Rgb(0x75, 0xb6, 0xe8),
+    hover: Rgb(0x33, 0x33, 0x33),
+    pressed: Rgb(0x40, 0x40, 0x40),
+    checked: Rgb(0x23, 0x3f, 0x59),
+    checked_hover: Rgb(0x2b, 0x4d, 0x6c),
+    ..LIGHT
+};
+
+impl Colors {
+    pub(super) fn resolve(settings: Office2024) -> Self {
+        let mut colors = match settings.mode {
+            Mode::Light => LIGHT,
+            Mode::Dark => DARK,
+        };
+        if let Some(accent) = settings.accent {
+            colors.accent = accent;
+            colors.selected_tab_text = accent;
+            colors.selected_tab_underline = accent;
+            let (toward, check, hover) = match settings.mode {
+                Mode::Light => (Rgb::WHITE, 0.82, 0.72),
+                Mode::Dark => (Rgb::BLACK, 0.52, 0.40),
+            };
+            colors.checked = accent.mix(toward, check);
+            colors.checked_hover = accent.mix(toward, hover);
+        }
+        if settings.colored_title {
+            colors.title_background = colors.accent;
+            colors.title_text = if colors.accent.luminance() > 0.179 {
+                Rgb::BLACK
+            } else {
+                Rgb::WHITE
+            };
+        }
+        colors
+    }
+
+    /// Settled neutral button and toggle washes in Controls.Buttons.xaml.
+    /// The checked-hover rim between hover and press has zero thickness in
+    /// Office 2024. Focus and whole-control opacity are separate.
+    pub fn button_layers(&self, state: ButtonState) -> ButtonLayers {
+        ButtonLayers {
+            check: state.checked.then_some(self.checked),
+            hover: state.hovered.then_some(self.hover),
+            press: state.pressed.then_some(self.pressed),
+        }
+    }
+}
+
+/// Visual inputs after host hover suppression. Leave checked false for actions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonState {
+    pub checked: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonLayers {
+    pub check: Option<Rgb>,
+    pub hover: Option<Rgb>,
+    pub press: Option<Rgb>,
+}
+
+impl ButtonLayers {
+    /// Topmost opaque fill. None leaves the underlying surface visible.
+    pub fn fill(self) -> Option<Rgb> {
+        self.press.or(self.hover).or(self.check)
+    }
+}

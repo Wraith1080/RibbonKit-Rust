@@ -1,6 +1,6 @@
 # RibbonKit Rust
 
-The workspace contains a framework-independent ribbon model and a Windows-first GPUI technical showcase. RibbonKit WPF is the primary reference for the Rust port. Both packages are unpublished.
+The workspace contains a framework-independent ribbon model, an Office 2024 theme library and a Windows-first GPUI technical showcase. RibbonKit WPF is the primary reference for the Rust port. All three packages are unpublished.
 
 ## Author a ribbon
 
@@ -8,11 +8,15 @@ The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, gro
 
 Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
 
-Run the core tests from the repository root without building GPUI. Add `--offline` with a populated Cargo cache.
+## Resolve Office 2024 appearance
+
+Keep one [Office2024](crates/ribbonkit-themes/src/lib.rs) settings value per ribbon. Call `resolve()` when the mode, accent, title coloring or density changes. The result provides [color roles and button layers](crates/ribbonkit-themes/src/colors.rs) and [logical measurements](crates/ribbonkit-themes/src/metrics.rs). Leave the accent at `None` for WPF's automatic selection colors. An explicit RGB value also overrides the selected tab text in dark mode.
+
+Run both library test suites from the repository root without building GPUI. Add `--offline` with a populated Cargo cache.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
-cargo test --locked -p ribbonkit-core
+cargo test --locked -p ribbonkit-core -p ribbonkit-themes
 ```
 
 ## Run the showcase on Windows

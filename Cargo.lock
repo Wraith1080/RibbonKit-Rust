@@ -4568,6 +4568,13 @@ name = "ribbonkit-core"
 version = "0.1.0"
 
 [[package]]
+name = "ribbonkit-themes"
+version = "0.1.0"
+dependencies = [
+ "ribbonkit-core",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

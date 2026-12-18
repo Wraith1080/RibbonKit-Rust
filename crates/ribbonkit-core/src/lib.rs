@@ -121,6 +121,14 @@ impl Command {
     }
 }
 
+/// Logical sizing preference, independent of display scale and input device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    #[default]
+    Compact,
+    Touch,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlSize {
     Large,
