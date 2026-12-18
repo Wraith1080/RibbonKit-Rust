@@ -2,7 +2,7 @@
 
 [M1](m1.md) verified authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 exercises both libraries through diagnostic controls. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads.
 
-**[M2 is proposed for owner review](m2.md).** Start with M2-A, portable fixed layout and the remaining Office 2024 measurements. M2-B introduces `ribbonkit-gpui` and proves host delivery and Windows accessibility on a small ribbon. Complete composition, input and accessibility before replacing the Ctrl+5 presenters. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance). See the [seven slices and effort levels](m2.md#implementation-sequence).
+**[M2-A](m2.md#m2-a-fixed-layout) adds portable fixed layout and Office 2024 measurements.** Next, M2-B introduces `ribbonkit-gpui` and proves host delivery and Windows accessibility on a small ribbon. Complete composition, input and accessibility before replacing the Ctrl+5 presenters. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance). See the [seven slices and effort levels](m2.md#implementation-sequence).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

@@ -8,6 +8,12 @@ The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, gro
 
 Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
 
+## Measure a fixed ribbon
+
+`Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.
+
+Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text shaper and icon availability. Call `theme.metrics().layout(&session, &mut measurer)?` to obtain natural sizes and logical rectangles for the visible headers and selected groups. On resize use `theme.metrics().frame(&plan, width)` to recalculate viewports. Use `rect.left(direction, width)` to mirror coordinates at the host boundary. The [layout tests](crates/ribbonkit-themes/tests/layout.rs) demonstrate both densities with deterministic text extents. The current Ctrl+5 page still uses its M1 diagnostic geometry.
+
 ## Resolve Office 2024 appearance
 
 Keep one [Office2024](crates/ribbonkit-themes/src/lib.rs) settings value per ribbon. Call `resolve()` when the mode, accent, title coloring or density changes. The result provides [color roles and button layers](crates/ribbonkit-themes/src/colors.rs) and [logical measurements](crates/ribbonkit-themes/src/metrics.rs). Leave the accent at `None` for WPF's automatic selection colors. An explicit RGB value also overrides the selected tab text in dark mode.
@@ -101,6 +107,7 @@ Omit `-Workload` to run the original four workloads. For a short diagnostic, set
 
 - [M0 findings, architecture and manual checks](docs/m0.md)
 - [M1 plan for ribbon core and Office 2024](docs/m1.md)
+- [M2 controls plan and fixed layout verification](docs/m2.md)
 - [Laptop results and profiling instructions](docs/performance.md)
 - [Feature parity and roadmap](docs/roadmap.md)
 - [Dependencies, licensing and generated files](docs/development.md)

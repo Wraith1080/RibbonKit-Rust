@@ -61,6 +61,7 @@ pub struct Colors {
     pub title_text: Rgb,
     pub selected_tab_text: Rgb,
     pub selected_tab_underline: Rgb,
+    pub hover_tab_underline: Rgb,
     pub hover: Rgb,
     pub pressed: Rgb,
     pub checked: Rgb,
@@ -84,6 +85,7 @@ const LIGHT: Colors = Colors {
     title_text: Rgb(0x1a, 0x1a, 0x1a),
     selected_tab_text: BLUE,
     selected_tab_underline: BLUE,
+    hover_tab_underline: Rgb(0xb8, 0xb8, 0xb8),
     hover: Rgb(0xe6, 0xe6, 0xe6),
     pressed: Rgb(0xda, 0xda, 0xda),
     checked: Rgb(0xd9, 0xe1, 0xed),
@@ -103,6 +105,7 @@ const DARK: Colors = Colors {
     title_text: Rgb(0xf2, 0xf2, 0xf2),
     selected_tab_text: Rgb(0x75, 0xb6, 0xe8),
     selected_tab_underline: Rgb(0x75, 0xb6, 0xe8),
+    hover_tab_underline: Rgb(0x85, 0x85, 0x85),
     hover: Rgb(0x33, 0x33, 0x33),
     pressed: Rgb(0x40, 0x40, 0x40),
     checked: Rgb(0x23, 0x3f, 0x59),
@@ -136,6 +139,19 @@ impl Colors {
             };
         }
         colors
+    }
+
+    /// WPF FocusVisualTracking uses the input focus border (the accent in
+    /// Office 2024) unless a light or dark outline is needed for contrast.
+    /// Supply the actual opaque surface underneath the contour.
+    pub fn focus_ink(&self, surface: Rgb) -> Rgb {
+        if self.accent.contrast_ratio(surface) >= 3.0 {
+            self.accent
+        } else if Rgb::WHITE.contrast_ratio(surface) >= Rgb::BLACK.contrast_ratio(surface) {
+            Rgb::WHITE
+        } else {
+            Rgb::BLACK
+        }
     }
 
     /// Settled neutral button and toggle washes in Controls.Buttons.xaml.

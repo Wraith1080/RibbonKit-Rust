@@ -1,58 +1,63 @@
 //! All lengths are logical pixels. The host converts to its layout units once.
 //! Device snapping for thin strokes belongs to the renderer.
-use crate::{ControlSize, Density};
+use crate::{ControlSize, Density, Insets, Size};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Size {
-    pub width: f32,
-    pub height: f32,
+/// Requested typography. The host supplies actual shaped extents and fallback fonts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Font {
+    pub family: &'static str,
+    pub size: f32,
 }
 
-impl Size {
-    pub const fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
-    }
-
-    fn at_least(self, minimum: f32) -> Self {
-        Self::new(self.width.max(minimum), self.height.max(minimum))
-    }
+/// Black shadow under the body card, outside the measured surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub blur_radius: f32,
+    pub offset_y: f32,
+    pub opacity: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Insets {
-    pub start: f32,
-    pub top: f32,
-    pub end: f32,
-    pub bottom: f32,
-}
-
-/// Supplied at layout time, independently of the theme and authored order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Ltr,
-    Rtl,
-}
-
-impl Direction {
-    /// Physical left edge relative to a container, given an offset from logical start.
-    pub fn left(self, container_width: f32, start: f32, width: f32) -> f32 {
-        match self {
-            Self::Ltr => start,
-            Self::Rtl => container_width - start - width,
-        }
-    }
+/// Shared by ordinary buttons and two-state toggles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonMetrics {
+    pub outer_margin: Insets,
+    pub large_padding: Insets,
+    pub large_gap: f32,
+    pub large_label_min_height: f32,
+    pub large_label_max: Size,
+    pub medium_padding: Insets,
+    pub medium_gap: f32,
+    pub medium_label_end: f32,
+    pub small_padding: Insets,
 }
 
 /// Density-specific constraints from the WPF groups and buttons templates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
+    pub font: Font,
+    pub caption_font: Font,
+    pub strip_margin: Insets,
+    pub marker_inset: f32,
+    pub selected_marker_height: f32,
+    pub hover_marker_height: f32,
+    pub body_margin: Insets,
     pub body_radius: f32,
     pub body_border: f32,
+    pub body_shadow: Shadow,
+    pub row_margin: Insets,
+    pub group_margin: Insets,
+    pub caption_padding: Insets,
+    pub separator_margin: Insets,
+    pub separator_width: f32,
     pub control_radius: f32,
+    pub focus_inset: f32,
+    pub focus_width: f32,
     pub tab_padding: Insets,
     pub tab_border: f32,
     pub chrome_margin: f32,
+    pub button: ButtonMetrics,
     pub launcher: Size,
+    pub launcher_radius: f32,
     density: Density,
 }
 
@@ -62,10 +67,36 @@ impl Metrics {
             Density::Compact => (12.0, 7.0, 9.0, 1.0, 18.0),
             Density::Touch => (14.0, 10.0, 10.0, 0.0, 44.0),
         };
+        let touch = density == Density::Touch;
         Self {
+            font: Font {
+                family: "Segoe UI",
+                size: 12.0,
+            },
+            caption_font: Font {
+                family: "Segoe UI",
+                size: 11.0,
+            },
+            strip_margin: Insets::new(2., 4., 4., 0.),
+            marker_inset: 10.0,
+            selected_marker_height: 3.0,
+            hover_marker_height: 2.5,
+            body_margin: Insets::new(7., 1., 7., 7.),
             body_radius: 8.0,
             body_border: 1.0,
+            body_shadow: Shadow {
+                blur_radius: 12.,
+                offset_y: 2.,
+                opacity: 0.16,
+            },
+            row_margin: Insets::symmetric(6., 2.),
+            group_margin: Insets::new(4., 2., 4., 0.),
+            caption_padding: Insets::new(2., 3., 2., 4.),
+            separator_margin: Insets::symmetric(1., 10.),
+            separator_width: 1.,
             control_radius: 4.0,
+            focus_inset: 2.,
+            focus_width: 1.,
             tab_padding: Insets {
                 start: horizontal,
                 top,
@@ -74,9 +105,33 @@ impl Metrics {
             },
             tab_border: 0.0,
             chrome_margin,
+            button: ButtonMetrics {
+                outer_margin: if touch {
+                    Insets::symmetric(2., 1.)
+                } else {
+                    Insets::default()
+                },
+                large_padding: if touch {
+                    Insets::new(6., 6., 6., 4.)
+                } else {
+                    Insets::new(6., 8., 6., 0.)
+                },
+                large_gap: 4.,
+                large_label_min_height: 32.,
+                large_label_max: Size::new(76., 48.),
+                medium_padding: Insets::symmetric(4., 2.),
+                medium_gap: 5.,
+                medium_label_end: 2.,
+                small_padding: Insets::symmetric(5., 3.),
+            },
             launcher: Size::new(launcher_width, 14.0),
+            launcher_radius: 2.,
             density,
         }
+    }
+
+    pub(crate) fn fixed_row_height(&self) -> Option<f32> {
+        (self.density == Density::Compact).then(|| self.groups_row_height(0.))
     }
 
     /// Touch uses an auto-sized row with a minimum. Compact has a fixed height.

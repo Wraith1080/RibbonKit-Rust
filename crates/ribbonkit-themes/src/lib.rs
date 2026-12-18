@@ -17,10 +17,12 @@
 #![forbid(unsafe_code)]
 
 mod colors;
+pub mod layout;
 mod metrics;
 
 pub use colors::{ButtonLayers, ButtonState, Colors, Rgb};
-pub use metrics::{Direction, Insets, Metrics, Size};
+pub use metrics::{ButtonMetrics, Font, Metrics, Shadow};
+pub use ribbonkit_core::layout::{Direction, Insets, Rect, Size};
 pub use ribbonkit_core::{ControlSize, Density};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

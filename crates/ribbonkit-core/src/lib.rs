@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 mod definition;
+pub mod layout;
 mod session;
 
 pub use definition::{
@@ -186,10 +187,21 @@ impl Launcher {
     }
 }
 
+/// Fixed composition, independent of any later reduction of the ribbon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupLayout {
+    /// Each occurrence has its own column.
+    #[default]
+    Row,
+    /// Stack consecutive Medium and Small occurrences. Each Large stands alone.
+    Columns,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     pub id: GroupId,
     pub label: Label,
+    pub layout: GroupLayout,
     pub items: Vec<Placement>,
     pub launcher: Option<Launcher>,
 }
@@ -199,6 +211,7 @@ impl Group {
         Self {
             id: id.into(),
             label: Label::new(label),
+            layout: GroupLayout::Row,
             items: Vec::new(),
             launcher: None,
         }

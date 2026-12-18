@@ -38,6 +38,7 @@ fn automatic_light_matches_office_2024() {
             title_text: rgb(0x1a1a1a),
             selected_tab_text: rgb(0x2b579a),
             selected_tab_underline: rgb(0x2b579a),
+            hover_tab_underline: rgb(0xb8b8b8),
             hover: rgb(0xe6e6e6),
             pressed: rgb(0xdadada),
             checked: rgb(0xd9e1ed),
@@ -64,6 +65,7 @@ fn dark_overlay_inherits_blue_but_uses_a_lighter_tab_marker() {
             title_text: rgb(0xf2f2f2),
             selected_tab_text: rgb(0x75b6e8),
             selected_tab_underline: rgb(0x75b6e8),
+            hover_tab_underline: rgb(0x858585),
             hover: rgb(0x333333),
             pressed: rgb(0x404040),
             checked: rgb(0x233f59),
@@ -228,5 +230,33 @@ fn contrast_diagnostics_preserve_low_contrast_custom_colors() {
         .resolve();
         assert_eq!(theme.colors().selected_tab_text, accent);
         assert!((accent.contrast_ratio(strip) - expected).abs() < 0.005);
+    }
+}
+
+#[test]
+fn focus_uses_the_live_accent_or_the_stronger_contrast_on_the_painted_surface() {
+    for (mode, accent, expected) in [
+        (Mode::Light, None, BLUE),
+        (Mode::Dark, None, Rgb::WHITE),
+        (Mode::Dark, Some(TEAL), TEAL),
+        (Mode::Light, Some(Rgb::WHITE), Rgb::BLACK),
+    ] {
+        let theme = Office2024 {
+            mode,
+            accent,
+            ..Default::default()
+        }
+        .resolve();
+        let c = theme.colors();
+        assert_eq!(c.focus_ink(c.tab_strip), expected);
+        for surface in [c.body, c.checked, c.hover, c.pressed, c.accent] {
+            let ink = c.focus_ink(surface);
+            assert!(ink.contrast_ratio(surface) >= 3.);
+            if ink != c.accent {
+                assert!(c.accent.contrast_ratio(surface) < 3.);
+                assert!(ink.contrast_ratio(surface) >= Rgb::BLACK.contrast_ratio(surface));
+                assert!(ink.contrast_ratio(surface) >= Rgb::WHITE.contrast_ratio(surface));
+            }
+        }
     }
 }
