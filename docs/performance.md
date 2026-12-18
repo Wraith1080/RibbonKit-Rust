@@ -1,10 +1,83 @@
-# Work laptop baseline · 15 December 2026
+# Work laptop graphics measurements
 
-ThinkPad P14s Gen 6, Intel Core Ultra 7 255H, 16 logical processors, 31.49 GiB of OS-visible physical RAM, Windows 11 Pro 26H2 build 26300.10248. The OS reported Intel Graphics 32.0.101.8804 and NVIDIA RTX PRO 500 Blackwell Generation Laptop GPU 32.0.16.2114. GPUI selected the latter and reported software emulation false. NVIDIA reported 6113 MiB total graphics memory. The system drive had about 16.4 GiB free initially and 12.1 GiB after local builds.
+## Integrated graphics baseline, 18 December 2026
 
-These are single samples on the discrete laptop GPU at 125%. They do not establish integrated graphics performance, battery life or guaranteed refresh rates. The measurements preceded minor changes to accessible text and capture support. The initial debug and release builds took 117 and 143 seconds respectively with six Cargo jobs and some overlap. They are setup observations, not isolated compiler benchmarks.
+Use release builds on integrated graphics to evaluate the default RibbonKit experience. This laptop's Intel GPU is the first reference. Other integrated GPUs, older drivers and battery power still need coverage.
 
-## Measurements
+The ThinkPad P14s Gen 6 was on AC power with a 1920 × 1200 desktop at 60 Hz and 125% scale. It has an Intel Core Ultra 7 255H, 16 logical processors, 31.49 GiB of OS-visible RAM and Windows 11 Pro 26H2 build 26300.10248. The renderer reported hardware acceleration in all 24 runs.
+
+- **Baseline** — Intel(R) Graphics, driver 32.0.101.8804.
+- **Comparison** — NVIDIA RTX PRO 500 Blackwell Generation Laptop GPU, driver 32.0.16.2114.
+
+Each value is the median of three runs of that workload, except **Longest**, which is the largest single interval across the three runs. The percentiles describe root-view render callbacks. They cannot establish displayed FPS or input latency.
+
+| GPU | Workload | First callback ms | CPU % | Working set MiB | Private MiB | Renders in 6 s | P50 ms | P95 ms | P99 ms | Longest ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Intel | Idle | 189.78 | 0.059 | 108.7 | 77.6 | 0 | – | – | – | – |
+| Intel | Motion | 209.12 | 0.779 | 100.8 | 69.6 | 358 | 16.66 | 18.38 | 20.64 | 56.06 |
+| Intel | Scroll | 201.67 | 1.111 | 103.4 | 71.7 | 359 | 16.67 | 18.37 | 19.71 | 41.69 |
+| Intel | Resize | 188.85 | 3.061 | 110.6 | 79.7 | 733 | 7.94 | 11.82 | 17.01 | 46.01 |
+| NVIDIA | Idle | 371.43 | 0.117 | 105.8 | 167.2 | 0 | – | – | – | – |
+| NVIDIA | Motion | 425.73 | 1.285 | 115.9 | 133.9 | 359 | 16.63 | 18.54 | 19.85 | 41.92 |
+| NVIDIA | Scroll | 384.10 | 1.659 | 118.3 | 140.7 | 359 | 16.67 | 18.31 | 19.41 | 42.63 |
+| NVIDIA | Resize | 364.64 | 3.585 | 113.8 | 470.8 | 652 | 8.50 | 14.12 | 18.92 | 52.12 |
+
+Motion and two-axis scrolling typically rendered about once per 60 Hz refresh interval on both GPUs. All six idle samples recorded zero root renders. Intel reached its first callback earlier in these launches. Cache state, driver warm-up and background activity were uncontrolled. The occasional longer gaps warrant checking actual presentations as the ribbon grows.
+
+### Resize and recovery
+
+The probe requests the original window size after the six-second resize workload and stops requesting animation frames. The sampler checks the same process five seconds later. Values are medians across three launches, in MiB.
+
+| GPU | Private at start | Private during resize | Private after 5 s idle | Working set after 5 s idle |
+| --- | ---: | ---: | ---: | ---: |
+| Intel | 78.1 | 79.7 | 78.6 | 109.5 |
+| NVIDIA | 167.5 | 470.8 | 387.6 | 115.4 |
+
+Intel finished within 1 MiB of its starting private bytes in every trial. NVIDIA still had 303.9–407.6 MiB of private bytes five seconds after resizing stopped. Its working set remained much smaller. These are process memory counters, separate from GPU memory.
+
+For a separate diagnostic, a temporary release build repeated the existing resize probe five times without closing the window. Each cycle included two seconds of settling, six seconds of resize and six seconds of recovery. We kept the last window open longer to measure after 25 seconds of recovery. The two GPUs ran identical copies of that build. The regular script's `-Repeat` option starts fresh processes.
+
+| GPU | Starting private MiB | Private MiB after 5 s of rest in cycles 1 through 5 | Private MiB after final 25 s rest |
+| --- | ---: | --- | ---: |
+| Intel | 78.4 | 76.8, 73.9, 76.1, 75.7, 77.1 | 64.1 |
+| NVIDIA | 167.1 | 337.2, 337.5, 310.4, 403.5, 344.2 | 343.9 |
+
+Neither sequence grew consistently across cycles. NVIDIA retained substantially more private memory. The measurements alone cannot distinguish driver caching from application allocations or rule out a slower leak.
+
+### How we verified the adapter
+
+On this laptop, three byte-identical copies of the original release executable produced different results in the same directory. `showcase.exe` selected NVIDIA. Both `ribbonkit-showcase.exe` and `ribbonkit-baseline.exe` selected Intel. GPUI 0.3.0's D3D11 backend tries DXGI adapters in enumeration order. The observed difference does not identify which system or driver rule was responsible.
+
+The Cargo binary is now named `ribbonkit-showcase`. We ran the new release build on Intel, then a SHA-256-identical copy named `showcase.exe` on NVIDIA using the same measurement script with the executable path changed. Both sets ran without nvidia-smi or PresentMon. A deliberate Intel check on the NVIDIA copy rejected the run. No Windows settings or GPUI sources changed.
+
+## Measurement method
+
+- A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.
+- After a two-second settling timer, probes count root renders for six seconds. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the initial timestamp. Motion repeats a 900 ms transition. The 400-cell grid travels up to 480 × 880 logical pixels. Resize alternates between widths of 820 and 1000 and can trigger extra callbacks between presentations. Programmatic scroll and resize bypass human input latency.
+- CPU is process CPU time divided by wall time and logical processor count over approximately the first five seconds. Working set and private bytes are instantaneous samples at the end of that interval. The new probes also sample at the start and after resize recovery.
+- Per-process GPU counters were unavailable in this environment. The original NVIDIA FrameView PresentMon_x64.exe 1.9.12728.0 attempt returned exit 1 with no usable capture. Display FPS, presentation latency and dropped frames remain unmeasured.
+
+## Reproduce
+
+Build the ordinary release executable from the root using a populated Cargo cache. Leave the window visible and untouched. The script starts a fresh process per workload and cycles through all workloads once per trial. Logs in `artifacts/measurements` include the power source at launch. Names include build, workload, device and trial. Repeating a combination replaces that file.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+cargo build --offline --locked --release
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Repeat 3
+```
+
+Substitute the exact integrated device name on another laptop. Use `-Workload idle,motion` for a subset. For a battery comparison, save the AC logs before repeating unplugged. Only use `-Nvidia` for a separate NVIDIA run with nvidia-smi installed. Polling a discrete GPU can wake it.
+
+To discover the device, run `cargo run --offline --locked --release -p showcase -- --probe=scroll`. The choices are idle, motion, scroll and resize. Each exits automatically. The script checks `gpu_device` and `gpu_software` from the actual renderer via `Window::gpu_specs()`. It rejects missing information, software rendering and a mismatched device. Without `-ExpectedAdapter`, the first hardware adapter observed must remain the same throughout that invocation.
+
+The adapter check does not select a GPU. If the wrong GPU appears on a hybrid PC, use [Windows Graphics settings](https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11) to select the power-saving GPU for the relevant executable and restart it. Debug and release have separate paths. Verify the adapter again. The vendor alone cannot identify whether a GPU is integrated.
+
+Add `-PresentMon 'path-to-PresentMon.exe'` with a compatible CLI to attempt a four-second PID-scoped capture. Check the CSV timestamps and contents. The script uses a unique session name and never requests elevation. If capture fails, check local ETW access and CLI compatibility separately.
+
+## Original NVIDIA measurements, 15 December 2026
+
+These single samples on the discrete GPU at 125% preceded minor changes to accessible text and capture support. The initial debug and release builds took 117 and 143 seconds with six Cargo jobs and some overlap. These timings describe setup only.
 
 | Build | Workload | First callback ms | CPU % | Working set MiB | Private MiB | Renders | Median ms | P95 ms | GPU mean % | GPU used MiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -17,26 +90,4 @@ These are single samples on the discrete laptop GPU at 125%. They do not establi
 | Release | Scroll | 480 | 1.072 | 121.1 | 142.1 | 360 | 16.66 | 17.92 | 13.2 | 33–43 |
 | Release | Resize | 482 | 3.645 | 117.6 | 473.2 | 822 | 6.81 | 12.15 | 16.8 | 58–113 |
 
-### How to read these numbers
-
-- A new process opens a 1000 × 650 logical window per row. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead and does not establish time to first visible present. Separate launches reached about 1.45 seconds. Cache and device warm-up were uncontrolled.
-- After a two-second settling timer, probes count root renders for six seconds. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the first timestamp. The motion workload repeats a 900 ms transition. The 400-cell grid traveled up to 480 × 880 logical pixels. Resize alternated between widths of 820 and 1000. Programmatic scroll and resize bypass human input latency.
-- CPU is process CPU time divided by wall time and logical processor count over approximately the first five seconds. Working set and private bytes are instantaneous process samples at the end of that interval. Resize substantially increased private bytes. Repeated resize and recovery in a single process need a longer trace before concluding whether resources are retained.
-- Each GPU entry uses twelve nvidia-smi samples roughly 500 ms apart. Values are whole-device utilization means and memory ranges. Other software, clocks and sampling can affect them. In a separate preliminary release motion run, utilization was only 0–3%. Per-process GPU counters were unavailable here. Zero observed idle utilization does not prove the GPU powered down.
-- NVIDIA FrameView's PresentMon_x64.exe 1.9.12728.0 returned exit 1 with no usable capture. PID and name targeting were tried. No display FPS, presentation latency or dropped frame rate is claimed. Resizing can trigger extra callbacks between presentations. Do not convert the resize intervals to displayed FPS.
-
-## Reproduce
-
-Build ordinary debug and release executables from the root. Leave the window visible and untouched during the run. The script uses one fresh process per workload and replaces logs under artifacts/measurements.
-
-```powershell
-.\scripts\Use-Workspace.ps1
-cargo build --locked
-cargo build --locked --release
-.\scripts\Measure-Showcase.ps1 -Profile release -Workload idle,motion
-.\scripts\Measure-Showcase.ps1 -Nvidia
-```
-
-Omit -Nvidia on machines without nvidia-smi. Add `-PresentMon 'path-to-PresentMon.exe'` with a compatible CLI to attempt a four-second PID-scoped capture. Check the CSV timestamps and contents. The script uses a unique session name and never requests elevation. A standalone installation is optional. If capture fails, check local ETW access and CLI compatibility separately.
-
-For a single run use `cargo run --locked --release -p showcase -- --probe=scroll`. The choices are idle, motion, scroll and resize. Each exits automatically. Keep build output out of runtime measurements.
+Each original GPU entry uses twelve nvidia-smi samples roughly 500 ms apart. Values are whole-device utilization means and memory ranges on the 6113 MiB GPU. Other software, clocks and sampling can affect them. In a separate preliminary release motion run, utilization was only 0-3%. Zero observed idle utilization does not prove the GPU powered down.

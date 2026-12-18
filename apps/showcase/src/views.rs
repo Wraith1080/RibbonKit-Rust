@@ -241,18 +241,18 @@ impl Showcase {
                     if moving {
                         "Playing".to_string()
                     } else {
-                        summary.map_or("Ready".into(), |s| s.0.to_string())
+                        summary.map_or("Ready".into(), |s| s.count.to_string())
                     },
                     p,
                 ))
                 .child(stat(
                     "MEDIAN",
-                    summary.map_or("—".into(), |s| format!("{:.1} ms", s.1)),
+                    summary.map_or("-".into(), |s| format!("{:.1} ms", s.median_ms)),
                     p,
                 ))
                 .child(stat(
                     "P95",
-                    summary.map_or("—".into(), |s| format!("{:.1} ms", s.2)),
+                    summary.map_or("-".into(), |s| format!("{:.1} ms", s.p95_ms)),
                     p,
                 )),
         )

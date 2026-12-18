@@ -90,7 +90,13 @@ impl Showcase {
             .as_ref()
             .map(|g| g.device_name.clone())
             .unwrap_or_else(|| "Unknown adapter".into());
-        println!("gpu={gpu:?} scale={}", window.scale_factor());
+        // Stable fields for the measurement script. The filename alone cannot identify the GPU.
+        if let Some(gpu) = gpu {
+            println!("gpu_device={}", gpu.device_name);
+            println!("gpu_software={}", gpu.is_software_emulated);
+            println!("gpu_driver={} {}", gpu.driver_name, gpu.driver_info);
+        }
+        println!("scale={}", window.scale_factor());
         window.on_next_frame(move |_, _| {
             println!(
                 "first_callback_ms={:.2}",

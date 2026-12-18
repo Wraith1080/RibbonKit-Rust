@@ -4,7 +4,7 @@ Milestone 0 is a Windows-first evaluation of upstream GPUI for a reusable, cross
 
 ## Run on Windows
 
-Use stable MSVC Rust with rustfmt and Clippy, Desktop development with C++ and a Windows 10 or 11 SDK including the x64 `fxc.exe` shader compiler for release builds. A Direct3D 11 capable GPU and driver are the intended baseline. CMake, LLVM and PresentMon are optional for this app.
+Use stable MSVC Rust with rustfmt and Clippy, Desktop development with C++ and a Windows 10 or 11 SDK including the x64 `fxc.exe` shader compiler for release builds. We target laptops with integrated graphics and a Direct3D 11 driver. A discrete GPU, CMake, LLVM and PresentMon are optional for this app.
 
 Run these commands in PowerShell at the repository root.
 
@@ -49,6 +49,16 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 ```
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
+
+## Measure integrated graphics
+
+The Cargo package is still `showcase`. The executable is now `ribbonkit-showcase.exe`. On the work laptop, Windows and GPUI selected different GPUs for identical binaries with different filenames. Check the actual adapter in the sidebar or the `gpu_device` output.
+
+After building release, run the [work laptop baseline](docs/performance.md) with the following command. On other laptops, substitute the exact name of the integrated adapter.
+
+```powershell
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Repeat 3
+```
 
 ## Project notes
 

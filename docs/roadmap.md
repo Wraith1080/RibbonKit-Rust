@@ -2,6 +2,8 @@
 
 M0 is the only active milestone. The owner will review the [technical evidence](m0.md) before deciding whether to use GPUI. Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
+Use [release measurements on the work laptop's integrated GPU](performance.md) as the primary performance reference. Check the actual rendering adapter for every run. Keep discrete GPU runs as comparisons. A laptop with only integrated graphics must be able to run the default experience without vendor tools or a second GPU.
+
 ## Reference inventory
 
 The separate Professional Ribbon Custom Control for WPF checkout was inspected read-only at `24998bf` on `codex/feature-parity`. WPF uses RibbonKit.sln and WinForms uses winforms/RibbonKit.WinForms.sln. Use their demos and tests as behavioral references. This is a planning inventory, not a fresh test pass of either .NET product.
@@ -25,7 +27,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 
 | Milestone | Scope | Review focus |
 | --- | --- | --- |
-| M0 | GPUI technical proof of concept | Laptop costs, input, platform limits, visual tests and owner decision |
+| M0 | GPUI technical proof of concept | Integrated graphics costs, input, platform limits, visual tests and owner decision |
 | M1 | Ribbon core and Office 2024 | Independent model, command IDs, palette, metrics and test contracts |
 | M2 | Buttons, groups, tabs and launchers | Focus, invocation, indicators and names |
 | M3 | Adaptive layout, collapsing and scrolling | Measure tiers, determinism, clipping and smooth physical scrolling |

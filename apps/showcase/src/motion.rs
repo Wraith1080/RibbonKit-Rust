@@ -59,6 +59,15 @@ pub struct Samples {
     intervals: Vec<Duration>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntervalSummary {
+    pub count: usize,
+    pub median_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
+}
+
 impl Samples {
     pub fn record(&mut self, now: Instant) {
         if let Some(previous) = self.previous.replace(now) {
@@ -66,7 +75,7 @@ impl Samples {
         }
     }
 
-    pub fn summary(&self) -> Option<(usize, f64, f64)> {
+    pub fn summary(&self) -> Option<IntervalSummary> {
         if self.intervals.is_empty() {
             return None;
         }
@@ -75,7 +84,13 @@ impl Samples {
         let ms = |percent: usize| {
             sorted[(sorted.len() * percent).div_ceil(100) - 1].as_secs_f64() * 1000.
         };
-        Some((sorted.len(), ms(50), ms(95)))
+        Some(IntervalSummary {
+            count: sorted.len(),
+            median_ms: ms(50),
+            p95_ms: ms(95),
+            p99_ms: ms(99),
+            max_ms: ms(100),
+        })
     }
 }
 
@@ -129,7 +144,26 @@ mod tests {
         for t in [10, 15, 45, 55] {
             samples.record(now + Duration::from_millis(t));
         }
-        assert_eq!(samples.summary(), Some((4, 10., 30.)));
+        let summary = samples.summary().unwrap();
+        assert_eq!(summary.count, 4);
+        assert_eq!(summary.median_ms, 10.);
+        assert_eq!(summary.p95_ms, 30.);
+    }
+
+    #[test]
+    fn a_single_long_interval_is_visible_beyond_the_percentiles() {
+        let mut now = Instant::now();
+        let mut samples = Samples::default();
+        samples.record(now);
+        for ms in [80, 24, 24, 24, 24].into_iter().chain([16; 95]) {
+            now += Duration::from_millis(ms);
+            samples.record(now);
+        }
+        let summary = samples.summary().unwrap();
+        assert_eq!(summary.count, 100);
+        assert_eq!(summary.p95_ms, 16.);
+        assert_eq!(summary.p99_ms, 24.);
+        assert_eq!(summary.max_ms, 80.);
     }
 
     #[test]

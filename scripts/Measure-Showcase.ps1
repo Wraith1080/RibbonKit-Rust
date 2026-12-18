@@ -3,6 +3,8 @@
 param(
     [ValidateSet("debug","release")][string[]]$Profile = @("debug","release"),
     [ValidateSet("idle","motion","scroll","resize")][string[]]$Workload = @("idle","motion","scroll","resize"),
+    [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
+    [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
     [switch]$Nvidia
 )
@@ -12,27 +14,59 @@ $folder = Join-Path $root "artifacts\measurements"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
 if ($PresentMon) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 if ($Nvidia) { $smi = (Get-Command nvidia-smi.exe).Source }
+Add-Type -AssemblyName System.Windows.Forms
 
+function Read-ShowcaseLine([Diagnostics.Process]$Process) {
+    $read = $Process.StandardOutput.ReadLineAsync()
+    if (!$read.Wait(30000) -or $null -eq $read.Result) {
+        throw "Missing probe output from process $($Process.Id)."
+    }
+    return $read.Result
+}
+
+function Get-ShowcaseMemory([Diagnostics.Process]$Process) {
+    return "working_set_MiB=$([Math]::Round($Process.WorkingSet64/1MB,1)) private_MiB=$([Math]::Round($Process.PrivateMemorySize64/1MB,1))"
+}
+
+$cases = foreach ($trial in 1..$Repeat) {
+    foreach ($work in $Workload) { [pscustomobject]@{ Mode = $work; Trial = $trial } }
+}
 foreach ($build in $Profile) {
-    $exe = Join-Path $root "target\$build\showcase.exe"
+    $exe = Join-Path $root "target\$build\ribbonkit-showcase.exe"
     if (!(Test-Path -LiteralPath $exe)) { throw "Build $build first." }
-    foreach ($mode in $Workload) {
-        $stem = Join-Path $folder "$build-$mode"
+    foreach ($case in $cases) {
+        $mode = $case.Mode.ToLowerInvariant()
         $start = [Diagnostics.ProcessStartInfo]::new($exe,"--probe=$mode")
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $start.RedirectStandardOutput = $true
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
         $app = [Diagnostics.Process]::Start($start)
         $trace = $null
         $gpu = $null
         $lines = [Collections.Generic.List[string]]::new()
         try {
+            $device = $null
+            $lines.Add("power=$([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus) trial=$($case.Trial)")
             do {
-                $read = $app.StandardOutput.ReadLineAsync()
-                if (!$read.Wait(30000) -or $null -eq $read.Result) { throw "No start marker for $build-$mode" }
-                $lines.Add($read.Result)
-            } until ($read.Result -like "probe_start=*")
+                $line = Read-ShowcaseLine $app
+                $lines.Add($line)
+                if ($line -match '^gpu_device=(.+)$') { $device = $Matches[1] }
+            } until ($line -like "probe_start=*")
+            if ($line -ne "probe_start=$mode" -or !$device -or $lines -notcontains "gpu_software=false") {
+                throw "Cannot verify a hardware adapter for $build-$mode. Rebuild $exe and check the driver."
+            }
+            if (!$ExpectedAdapter) { $ExpectedAdapter = $device }
+            if ($device -ne $ExpectedAdapter) {
+                throw "Expected '$ExpectedAdapter', but $exe reported '$device'. Check the app's GPU preference in Windows Graphics settings."
+            }
+            if ($Nvidia -and $device -notmatch 'NVIDIA') {
+                throw "Cannot use -Nvidia for '$device'. Omit the switch to avoid polling a different GPU."
+            }
+            $tag = $device -replace '[^a-zA-Z0-9_-]+','-'
+            $stem = Join-Path $folder "$build-$mode-$tag-$($case.Trial)"
             $app.Refresh()
+            $lines.Add("start $(Get-ShowcaseMemory $app)")
             $cpu = $app.TotalProcessorTime
             $watch = [Diagnostics.Stopwatch]::StartNew()
             if ($PresentMon) {
@@ -50,9 +84,20 @@ foreach ($build in $Profile) {
             if ($app.HasExited) { throw "Window closed early during $build-$mode" }
             $seconds = $watch.Elapsed.TotalSeconds
             $cpuPct = ($app.TotalProcessorTime - $cpu).TotalSeconds / $seconds / [Environment]::ProcessorCount * 100
-            $lines.Add("sample_s=$([Math]::Round($seconds,3)) cpu_pct=$([Math]::Round($cpuPct,3)) working_set_MiB=$([Math]::Round($app.WorkingSet64/1MB,1)) private_MiB=$([Math]::Round($app.PrivateMemorySize64/1MB,1))")
+            $lines.Add("sample_s=$([Math]::Round($seconds,3)) cpu_pct=$([Math]::Round($cpuPct,3)) $(Get-ShowcaseMemory $app)")
+            if ($mode -eq "resize") {
+                do {
+                    $line = Read-ShowcaseLine $app
+                    $lines.Add($line)
+                } until ($line -eq "resize_recovery_start=true")
+                Start-Sleep -Seconds 5
+                $app.Refresh()
+                if ($app.HasExited) { throw "Window closed early during resize recovery" }
+                $lines.Add("recovery_s=5 $(Get-ShowcaseMemory $app)")
+            }
             if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw "$build-$mode failed to exit normally" }
-            $lines.Add($app.StandardOutput.ReadToEnd().Trim())
+            $tail = $app.StandardOutput.ReadToEnd().Trim()
+            if ($tail) { $lines.Add($tail) }
             if ($trace) {
                 $done = $trace.WaitForExit(5000)
                 if (!$done -or $trace.ExitCode -ne 0 -or !(Test-Path -LiteralPath $csv) -or
@@ -62,9 +107,10 @@ foreach ($build in $Profile) {
                 }
             }
             $lines | Set-Content -LiteralPath "$stem.log" -Encoding utf8
-            Write-Output "$build-$mode"
+            Write-Output "$build-$mode ($($case.Trial)/$Repeat)"
             $lines
         } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
             if ($gpu -and !$gpu.HasExited) { $gpu.Kill(); $gpu.WaitForExit() }
             $app.Dispose()
             if ($gpu) { $gpu.Dispose() }

@@ -45,7 +45,7 @@ impl Showcase {
     ) {
         cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let _ = view.update_in(cx, |this, _, cx| {
+            let Ok(original_size) = view.update_in(cx, |this, window, cx| {
                 this.probe = Some(Probe {
                     workload,
                     start: Instant::now(),
@@ -59,7 +59,10 @@ impl Showcase {
                 if workload != Workload::Idle {
                     cx.notify();
                 }
-            });
+                window.viewport_size()
+            }) else {
+                return;
+            };
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = view.update_in(cx, |this, window, _| {
                 if let Some(probe) = this.probe.take() {
@@ -77,12 +80,23 @@ impl Showcase {
                             probe.max_scroll.1
                         );
                     }
-                    if let Some((n, p50, p95)) = probe.samples.summary() {
-                        println!("intervals={n} p50_ms={p50:.2} p95_ms={p95:.2}");
+                    if let Some(s) = probe.samples.summary() {
+                        println!(
+                            "intervals={} p50_ms={:.2} p95_ms={:.2} p99_ms={:.2} max_ms={:.2}",
+                            s.count, s.median_ms, s.p95_ms, s.p99_ms, s.max_ms
+                        );
                     }
                 }
-                window.remove_window();
+                if workload == Workload::Resize {
+                    window.resize(original_size);
+                    println!("resize_recovery_start=true");
+                }
             });
+            // Leave the same process idle so the sampler can observe retained memory.
+            if workload == Workload::Resize {
+                cx.background_executor().timer(Duration::from_secs(6)).await;
+            }
+            let _ = view.update_in(cx, |_, window, _| window.remove_window());
         })
         .detach();
     }
