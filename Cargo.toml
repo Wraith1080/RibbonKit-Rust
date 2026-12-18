@@ -1,5 +1,6 @@
 [workspace]
-members = ["apps/showcase"]
+members = ["apps/showcase", "crates/ribbonkit-core"]
+default-members = ["apps/showcase"]
 resolver = "3"
 
 [workspace.package]

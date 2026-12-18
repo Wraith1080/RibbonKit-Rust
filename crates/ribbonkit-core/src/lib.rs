@@ -1,0 +1,217 @@
+//! Framework-independent authoring for RibbonKit.
+//!
+//! Edit a [`RibbonDraft`] using ordinary Rust values. [`RibbonDraft::build`] checks
+//! the whole tree before publishing a shareable, indexed [`RibbonDefinition`].
+//! IDs retain their exact spelling, including in invalid drafts.
+//!
+//! ```
+//! use ribbonkit_core::{Command, CommandKind, Group, Placement, RibbonDraft, Tab};
+//!
+//! let bold = Command::new("format.bold", "Bold", CommandKind::Toggle);
+//! let mut font = Group::new("group.font", "Font");
+//! font.items.push(Placement::new("bold.primary", bold.id.clone()));
+//! let mut home = Tab::new("tab.home", "Home");
+//! home.groups.push(font);
+//! let ribbon = RibbonDraft { commands: vec![bold], tabs: vec![home] }.build()?;
+//! let item = ribbon.resolve(&"bold.primary".into()).unwrap();
+//! assert_eq!(item.command.unwrap().label.fallback, "Bold");
+//! # Ok::<(), ribbonkit_core::DefinitionErrors>(())
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod definition;
+
+pub use definition::{
+    DefinitionError, DefinitionErrorKind, DefinitionErrors, Location, PlacementRef,
+    ResolvedPlacement, RibbonDefinition,
+};
+
+use std::{fmt, sync::Arc};
+
+macro_rules! id_type {
+    ($name:ident) => {
+        #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+        pub struct $name(Arc<str>);
+
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self(value.into())
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(value.into())
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+id_type!(CommandId);
+id_type!(TabId);
+id_type!(GroupId);
+id_type!(PlacementId);
+
+/// The host supplies localized text. IDs and asset keys never depend on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub fallback: String,
+    pub localization_key: Option<String>,
+    pub accessible_name: Option<String>,
+}
+
+impl Label {
+    pub fn new(fallback: impl Into<String>) -> Self {
+        Self {
+            fallback: fallback.into(),
+            localization_key: None,
+            accessible_name: None,
+        }
+    }
+
+    /// Use the same localized header as the visual presentation unless overridden.
+    pub fn accessible_text<'a>(&'a self, localized: Option<&'a str>) -> &'a str {
+        self.accessible_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .or(localized.filter(|text| !text.trim().is_empty()))
+            .unwrap_or(&self.fallback)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    Action,
+    Toggle,
+}
+
+/// One source shared by any number of placements. The host owns its binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub id: CommandId,
+    pub label: Label,
+    pub kind: CommandKind,
+}
+
+impl Command {
+    pub fn new(id: impl Into<CommandId>, label: impl Into<String>, kind: CommandKind) -> Self {
+        Self {
+            id: id.into(),
+            label: Label::new(label),
+            kind,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlSize {
+    Large,
+    Medium,
+    Small,
+}
+
+/// An occurrence owns its presentation and refers directly to a source command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub id: PlacementId,
+    pub command: CommandId,
+    pub size: ControlSize,
+    pub icon: Option<String>,
+    pub large_icon: Option<String>,
+}
+
+impl Placement {
+    pub fn new(id: impl Into<PlacementId>, command: impl Into<CommandId>) -> Self {
+        Self {
+            id: id.into(),
+            command: command.into(),
+            size: ControlSize::Large,
+            icon: None,
+            large_icon: None,
+        }
+    }
+
+    /// WPF uses the regular icon for Large when no large asset is specified.
+    pub fn icon_for(&self, size: ControlSize) -> Option<&str> {
+        match size {
+            ControlSize::Large => self.large_icon.as_deref().or(self.icon.as_deref()),
+            ControlSize::Medium | ControlSize::Small => self.icon.as_deref(),
+        }
+    }
+}
+
+/// The separate group-caption slot can raise an event without a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launcher {
+    pub id: PlacementId,
+    pub label: Label,
+    pub command: Option<CommandId>,
+    pub visible: bool,
+}
+
+impl Launcher {
+    pub fn new(id: impl Into<PlacementId>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: Label::new(label),
+            command: None,
+            visible: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub id: GroupId,
+    pub label: Label,
+    pub items: Vec<Placement>,
+    pub launcher: Option<Launcher>,
+}
+
+impl Group {
+    pub fn new(id: impl Into<GroupId>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: Label::new(label),
+            items: Vec::new(),
+            launcher: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tab {
+    pub id: TabId,
+    pub label: Label,
+    pub groups: Vec<Group>,
+}
+
+impl Tab {
+    pub fn new(id: impl Into<TabId>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: Label::new(label),
+            groups: Vec::new(),
+        }
+    }
+}
+
+/// Authored order is independent of indexes, layout direction and localization.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RibbonDraft {
+    pub commands: Vec<Command>,
+    pub tabs: Vec<Tab>,
+}

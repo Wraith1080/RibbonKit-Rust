@@ -1,8 +1,19 @@
 # RibbonKit Rust
 
-The workspace contains one unpublished technical showcase for the Windows-first evaluation of upstream GPUI. RibbonKit WPF is the primary reference for the Rust port. The M1 plan proposes a reusable ribbon core and Office 2024 theme. Implementation awaits review.
+The workspace contains a framework-independent ribbon model and a Windows-first GPUI technical showcase. RibbonKit WPF is the primary reference for the Rust port. Both packages are unpublished.
 
-## Run on Windows
+## Author a ribbon
+
+The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, groups, placements and group launchers. Use `RibbonDraft::validate` to check an edit or `RibbonDraft::build` to validate and create an immutable definition. The [consumer tests](crates/ribbonkit-core/tests/authoring.rs) show how two placements of Bold share a command while keeping different icons and sizes. Live command state and dispatch follow in M1-B.
+
+Run the core tests from the repository root without building GPUI. Add `--offline` with a populated Cargo cache.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+cargo test --locked -p ribbonkit-core
+```
+
+## Run the showcase on Windows
 
 Use stable MSVC Rust with rustfmt and Clippy, Desktop development with C++ and a Windows 10 or 11 SDK including the x64 `fxc.exe` shader compiler for release builds. We target laptops with integrated graphics and a Direct3D 11 driver. A discrete GPU, CMake, LLVM and PresentMon are optional for this app.
 
