@@ -110,8 +110,13 @@ impl RibbonDefinition {
     }
 
     pub fn tab(&self, id: &TabId) -> Option<&Tab> {
+        self.tab_index(id).map(|index| &self.draft.tabs[index])
+    }
+
+    /// Position in authored order, including any tabs hidden by a session.
+    pub fn tab_index(&self, id: &TabId) -> Option<usize> {
         match *self.index.sources.get(id.as_str())? {
-            Location::Tab(index) => Some(&self.draft.tabs[index]),
+            Location::Tab(index) => Some(index),
             _ => None,
         }
     }

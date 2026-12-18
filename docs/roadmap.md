@@ -1,6 +1,6 @@
 # Parity and roadmap
 
-M1 is in progress. [M1-A](m1.md) delivers authored definitions, stable IDs and validation. Session state and command dispatch are next in M1-B. The [M0 showcase](m0.md) remains the default executable. Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
+M1 is in progress. [M1-A and M1-B](m1.md) cover authored definitions, stable IDs, validation, per-window sessions and command dispatch. M1-C adds Office 2024 colors and logical measurements next. The [M0 showcase](m0.md) remains the default executable. Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
 Use [release measurements on the work laptop's integrated GPU](performance.md) as the primary performance reference. Check the actual rendering adapter for every run. Keep discrete GPU runs as comparisons. A laptop with only integrated graphics must be able to run the default experience without vendor tools or a second GPU.
 

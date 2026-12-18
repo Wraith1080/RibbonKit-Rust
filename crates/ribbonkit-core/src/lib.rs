@@ -21,10 +21,15 @@
 #![forbid(unsafe_code)]
 
 mod definition;
+mod session;
 
 pub use definition::{
     DefinitionError, DefinitionErrorKind, DefinitionErrors, Location, PlacementRef,
     ResolvedPlacement, RibbonDefinition,
+};
+pub use session::{
+    Activation, CommandHost, DispatchOutcome, Input, NodeState, RibbonSession, SessionError,
+    Target, Update,
 };
 
 use std::{fmt, sync::Arc};

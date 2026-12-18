@@ -4,7 +4,9 @@ The workspace contains a framework-independent ribbon model and a Windows-first 
 
 ## Author a ribbon
 
-The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, groups, placements and group launchers. Use `RibbonDraft::validate` to check an edit or `RibbonDraft::build` to validate and create an immutable definition. The [consumer tests](crates/ribbonkit-core/tests/authoring.rs) show how two placements of Bold share a command while keeping different icons and sizes. Live command state and dispatch follow in M1-B.
+The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, groups, placements and group launchers. Use `RibbonDraft::validate` to check an edit or `RibbonDraft::build` to validate and create an immutable definition. The [consumer tests](crates/ribbonkit-core/tests/authoring.rs) show how two placements of Bold share a command while keeping different icons and sizes.
+
+Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
 
 Run the core tests from the repository root without building GPUI. Add `--offline` with a populated Cargo cache.
 
