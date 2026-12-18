@@ -1,18 +1,20 @@
 # Parity and roadmap
 
-M0 is the only active milestone. The owner will review the [technical evidence](m0.md) before deciding whether to use GPUI. Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
+M0 is the current implementation. The [M1 plan](m1.md) is ready for review alongside the [technical evidence](m0.md). Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
 Use [release measurements on the work laptop's integrated GPU](performance.md) as the primary performance reference. Check the actual rendering adapter for every run. Keep discrete GPU runs as comparisons. A laptop with only integrated graphics must be able to run the default experience without vendor tools or a second GPU.
 
 ## Reference inventory
 
+**Use RibbonKit WPF as the primary reference across milestones.** Start with WPF controls, templates, theme roles, automation peers and tests. Follow WPF when the implementations disagree. Consult WinForms for secondary checks or features specific to that port. Document any intentional Rust difference and the reason for it.
+
 The separate Professional Ribbon Custom Control for WPF checkout was inspected read-only at `24998bf` on `codex/feature-parity`. WPF uses RibbonKit.sln and WinForms uses winforms/RibbonKit.WinForms.sln. Use their demos and tests as behavioral references. This is a planning inventory, not a fresh test pass of either .NET product.
 
-| Area | WPF reference | WinForms reference | Rust disposition |
+| Area | WPF primary reference | WinForms comparison | Rust disposition |
 | --- | --- | --- | --- |
-| Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | Start with Office 2024 after approval. Keep dark mode, accent color, title coloring and geometry independent. M0 has a demo palette only. |
-| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | Specify logical sizing, reversible collapse, two-axis input and deterministic overflow before animation. |
-| Commands | Commands, toggles, splits, launchers, input fields and resizable galleries | Native control and gallery presenters, split state and icon support | Define shared action, checked and enabled semantics. Test overflow copies and menus. |
+| Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | Start with WPF Office 2024 base tokens, dark overrides and per-ribbon accent rules. Keep geometry independent. M0 has a demo palette only. |
+| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | Measure WPF-style content and padding. Preserve group composition, size sequences and logical insets before adding reduction. |
+| Commands | Commands, toggles, splits, launchers, input fields and resizable galleries | Native control and gallery presenters, split state and icon support | Preserve WPF source identity across copies. Check the current binding after click and execute at most once. |
 | Context and navigation | QAT, contextual placement, Backstage and More | QAT editing, contextual insertion, Backstage navigation and overflow | Preserve stable command IDs, contextual order, focus restoration and permission behavior. |
 | Keyboard and access | KeyTips, UIA peers, localized strings and RTL | Native UIA providers, focus navigation and RTL | M0 probes AccessKit, keyboard, multilingual samples and row mirroring. Design actual ribbon semantics throughout. |
 | Window effects | System backdrops, Aero, Glass and Crystal presentations | Mica, Acrylic, Aero and solid rendering | Separate OS backdrops from application effects. Study live refraction independently. |
@@ -28,7 +30,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | Milestone | Scope | Review focus |
 | --- | --- | --- |
 | M0 | GPUI technical proof of concept | Integrated graphics costs, input, platform limits, visual tests and owner decision |
-| M1 | Ribbon core and Office 2024 | Independent model, command IDs, palette, metrics and test contracts |
+| [M1](m1.md) | Ribbon core and Office 2024 | Identity, session behavior, theme roles, logical metrics and an integrated GPU showcase check |
 | M2 | Buttons, groups, tabs and launchers | Focus, invocation, indicators and names |
 | M3 | Adaptive layout, collapsing and scrolling | Measure tiers, determinism, clipping and smooth physical scrolling |
 | M4 | Split buttons, dropdowns, galleries and inputs | Popup boundaries, dismissal, editing and IME |

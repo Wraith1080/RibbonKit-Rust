@@ -1,6 +1,6 @@
 # RibbonKit Rust
 
-Milestone 0 is a Windows-first evaluation of upstream GPUI for a reusable, cross-platform ribbon. The workspace contains one unpublished technical showcase. The ribbon library, Office themes and Studio are pending a foundation review.
+The workspace contains one unpublished technical showcase for the Windows-first evaluation of upstream GPUI. RibbonKit WPF is the primary reference for the Rust port. The M1 plan proposes a reusable ribbon core and Office 2024 theme. Implementation awaits review.
 
 ## Run on Windows
 
@@ -63,6 +63,7 @@ After building release, run the [work laptop baseline](docs/performance.md) with
 ## Project notes
 
 - [M0 findings, architecture and manual checks](docs/m0.md)
+- [M1 plan for ribbon core and Office 2024](docs/m1.md)
 - [Laptop results and profiling instructions](docs/performance.md)
 - [Feature parity and roadmap](docs/roadmap.md)
 - [Dependencies, licensing and generated files](docs/development.md)
