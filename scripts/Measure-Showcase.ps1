@@ -6,12 +6,18 @@ param(
     [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
-    [switch]$Nvidia
+    [switch]$Nvidia,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$RunName
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $folder = Join-Path $root "artifacts\measurements"
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
+if ($RunName) {
+    # A named comparison must never replace a previous baseline.
+    $folder = Join-Path $folder $RunName
+    New-Item -ItemType Directory -Path $folder | Out-Null
+}
 if ($PresentMon) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 if ($Nvidia) { $smi = (Get-Command nvidia-smi.exe).Source }
 Add-Type -AssemblyName System.Windows.Forms

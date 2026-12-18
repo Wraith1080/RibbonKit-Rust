@@ -63,6 +63,48 @@ The [optional idle trace](../README.md#measure-integrated-graphics) compares win
 
 Earlier intermittent callbacks predate the trace. Concurrent video conferencing could affect frame timing through resource contention. The render count alone cannot show GPU saturation or identify the cause. For a comparison, repeat the same workload with and without the call under matching conditions and record GPU engine activity separately.
 
+## M1 verification
+
+On 18 December 2026 the ordinary release showcase from `6a79e1a` ran on the reference ThinkPad with AC power, a 1920 × 1200 display at 60 Hz and 125% scaling. Each of 15 launches reported hardware rendering on Intel(R) Graphics with driver 32.0.101.8804. The optional trace was enabled for idle callbacks. There were **zero root renders in all six idle samples**, including three runs of the new Foundations page. The earlier intermittent redraws remain unattributed. Window previews and meeting activity were not independently measured.
+
+Each row gives the median of three trials except the longest interval, which is the maximum across trials. These are callback intervals. No display timing or input latency is inferred.
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Renders in 6 s | P50 ms | P95 ms | P99 ms | Longest ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 322.75 | 0.058 | 108.7 | 77.5 | 0 | - | - | - | - |
+| Motion | 285.65 | 0.916 | 100.9 | 69.6 | 358 | 16.79 | 19.75 | 21.55 | 54.16 |
+| Scroll | 312.08 | 1.343 | 103.3 | 71.6 | 355 | 16.87 | 20.05 | 22.55 | 81.48 |
+| Resize | 328.01 | 3.413 | 108.8 | 77.5 | 589 | 9.69 | 14.73 | 19.22 | 22.80 |
+| Foundations idle | 298.39 | 0.098 | 101.2 | 69.8 | 0 | - | - | - | - |
+
+Median private memory during the resize test started at 78.4 MiB, reached 77.5 MiB at the sample and settled at 76.6 MiB after five seconds of rest. Every trial ended below its starting private bytes. Fresh processes cannot establish long-session memory stability.
+
+Compared with the original M0 measurements, P95 increased by 1.37 ms for motion, 1.68 ms for scrolling and 2.91 ms for resize. The longest scroll intervals in trial order were 32.03, 76.99 and 81.48 ms. These results prompted a same-session comparison.
+
+### Same-session comparison
+
+The original release executable was still available in Cargo's build output. Its SHA-256 matched the M0 comparison recorded during M1-A. The hashes below identify the two files used throughout the comparison.
+
+| Build | SHA-256 |
+| --- | --- |
+| M0 | `2508DED1277157500DC1B8FBFBC016B1434C79ED218748A034DBCAE4C54B414B` |
+| M1 | `C66E02272FB0516E2E65D41E3D75988814FCD6F7420CE1D228C35711046CAB79` |
+
+For each pass, the two executables used the same isolated path ending in `ribbonkit-showcase.exe`. Each copy was hash-checked before launch. The order was M0 then M1, M1 then M0, M0 then M1. Each build ran motion, scroll and resize in separate processes, giving 18 additional launches. All used Intel hardware with the same driver, AC power and 125% scale. Idle tracing was off. The table uses the same aggregation as the main run.
+
+| Workload | Build | CPU % | Working set MiB | Private MiB | Renders | P50 ms | P95 ms | P99 ms | Longest ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Motion | M0 | 0.913 | 100.8 | 69.5 | 357 | 16.73 | 19.87 | 20.77 | 60.59 |
+| Motion | M1 | 1.012 | 95.2 | 63.9 | 357 | 16.68 | 20.05 | 22.29 | 79.46 |
+| Scroll | M0 | 1.441 | 103.2 | 71.7 | 359 | 16.77 | 20.06 | 22.63 | 67.60 |
+| Scroll | M1 | 1.580 | 103.3 | 71.7 | 358 | 16.79 | 20.05 | 23.07 | 63.69 |
+| Resize | M0 | 3.660 | 109.0 | 78.0 | 596 | 9.63 | 14.73 | 19.00 | 61.73 |
+| Resize | M1 | 3.353 | 110.2 | 77.8 | 579 | 9.92 | 15.41 | 18.76 | 60.62 |
+
+The old executable also ran slower than its original baseline. Relative to M0 in this session, M1 P95 changed by **+0.18 ms for motion**, **−0.01 ms for scrolling** and **+0.68 ms for resize**. Median private memory after resize recovery was 75.8 MiB on M0 and 76.9 MiB on M1. M1's motion P99 was 1.52 ms higher. The earlier 81.48 ms scroll gap did not recur in the matched M1 trials, though both builds had isolated gaps above 60 ms.
+
+Three trials per build leave uncertainty about small differences. Carry forward the resize cost and long callback gaps for M2. Record actual presentation timing if a pause is visible. The active workloads exercise the original M0 pages with the new navigation present. The Foundations measurement covers idle behavior only. Benchmark active ribbon interactions when real controls exist.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.
@@ -72,17 +114,19 @@ Earlier intermittent callbacks predate the trace. Concurrent video conferencing 
 
 ## Reproduce
 
-Build the ordinary release executable from the root using a populated Cargo cache. Leave the window visible and untouched. The script starts a fresh process per workload and cycles through all workloads once per trial. Logs in `artifacts/measurements` include the power source at launch. Names include build, workload, device and trial. Repeating a combination replaces that file.
+Build the ordinary release executable from the root using a populated Cargo cache. Leave the window visible and untouched. The script starts a fresh process per workload and cycles through all workloads once per trial. Logs in `artifacts/measurements` include the power source at launch. Names include build, workload, device and trial. Use `-RunName` to create a new subdirectory. An existing name is rejected. Unnamed runs retain the original behavior of replacing matching files.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
 cargo build --offline --locked --release
-.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Repeat 3
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload idle,motion,scroll,resize,foundation -Repeat 3 -RunName review-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
 ```
 
 Substitute the exact integrated device name on another laptop. Use `-Workload idle,motion` for a subset. For a battery comparison, save the AC logs before repeating unplugged. Only use `-Nvidia` for a separate NVIDIA run with nvidia-smi installed. Polling a discrete GPU can wake it.
 
-To discover the device, run `cargo run --offline --locked --release -p showcase -- --probe=scroll`. The choices are idle, motion, scroll and resize. Each exits automatically. The script checks `gpu_device` and `gpu_software` from the actual renderer via `Window::gpu_specs()`. It rejects missing information, software rendering and a mismatched device. Without `-ExpectedAdapter`, the first hardware adapter observed must remain the same throughout that invocation.
+To discover the device, run `cargo run --offline --locked --release -p showcase -- --probe=scroll`. The choices are idle, foundation, motion, scroll and resize. Each exits automatically. The script checks `gpu_device` and `gpu_software` from the actual renderer via `Window::gpu_specs()`. It rejects missing information, software rendering and a mismatched device. Without `-ExpectedAdapter`, the first hardware adapter observed must remain the same throughout that invocation.
 
 The adapter check does not select a GPU. If the wrong GPU appears on a hybrid PC, use [Windows Graphics settings](https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11) to select the power-saving GPU for the relevant executable and restart it. Debug and release have separate paths. Verify the adapter again. The vendor alone cannot identify whether a GPU is integrated.
 

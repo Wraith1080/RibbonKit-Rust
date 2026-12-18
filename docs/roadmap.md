@@ -1,6 +1,8 @@
 # Parity and roadmap
 
-M1 is in progress. [M1-A through M1-D](m1.md) cover authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 in the showcase exercises both libraries. M1-E will review the evidence and compare repeated Intel runs with the [M0 baseline](performance.md). Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
+[M1](m1.md) covers authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 in the showcase exercises both libraries. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads. The next milestone introduces reusable GPUI controls for buttons, groups, tabs and launchers.
+
+Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
 Use [release measurements on the work laptop's integrated GPU](performance.md) as the primary performance reference. Check the actual rendering adapter for every run. Keep discrete GPU runs as comparisons. A laptop with only integrated graphics must be able to run the default experience without vendor tools or a second GPU.
 

@@ -76,17 +76,26 @@ The last command exercises Windows D3D11 readback in a hidden window. It overwri
 
 Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL.
 
+On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It closes the test window when finished.
+
+```powershell
+cargo build --locked -p showcase
+.\scripts\Test-Foundation.ps1
+```
+
+Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer.
+
 ## Measure integrated graphics
 
 The Cargo package is still `showcase`. The executable is now `ribbonkit-showcase.exe`. On the work laptop, Windows and GPUI selected different GPUs for identical binaries with different filenames. Check the actual adapter in the sidebar or the `gpu_device` output.
 
-After building release, run the [work laptop baseline](docs/performance.md) with the following command. On other laptops, substitute the exact name of the integrated adapter.
+After building release, repeat the [M1 measurements](docs/performance.md#m1-verification) with the following command. On other laptops, substitute the exact name of the integrated adapter. Choose a fresh run name each time to preserve earlier results.
 
 ```powershell
-.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Repeat 3
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload idle,motion,scroll,resize,foundation -Repeat 3 -RunName review-01
 ```
 
-Add `-Workload foundation` to measure the new page at idle. The default four workloads are unchanged. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
+Omit `-Workload` to run the original four workloads. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
 
 ## Project notes
 
