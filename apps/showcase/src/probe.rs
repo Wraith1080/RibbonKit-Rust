@@ -3,12 +3,13 @@ use crate::{
     Showcase,
     motion::{Samples, ping_pong},
 };
-use gpui::{Context, Window, point, px, size};
+use gpui::{App, Bounds, Context, FocusHandle, Pixels, Point, Window, point, px, size};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Workload {
     Idle,
+    Foundation,
     Motion,
     Scroll,
     Resize,
@@ -18,15 +19,59 @@ impl Workload {
     pub fn parse(name: &str) -> Self {
         match name {
             "idle" => Self::Idle,
+            "foundation" => Self::Foundation,
             "motion" => Self::Motion,
             "scroll" => Self::Scroll,
             "resize" => Self::Resize,
-            _ => panic!("Expected --probe=idle, motion, scroll or resize"),
+            _ => panic!("Expected --probe=idle, foundation, motion, scroll or resize"),
         }
     }
 }
 
+// Sample only at the start and on existing render callbacks. No polling,
+// global input hooks or logging of coordinates or keys.
+struct IdleSnapshot {
+    pointer: Point<Pixels>,
+    hovered: bool,
+    focus: Option<FocusHandle>,
+    active: bool,
+    visible: bool,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+}
+
+impl IdleSnapshot {
+    fn read(window: &Window, cx: &App) -> Self {
+        Self {
+            pointer: window.mouse_position(),
+            hovered: window.is_window_hovered(),
+            focus: window.focused(cx),
+            active: window.is_window_active(),
+            visible: window.is_visible(),
+            bounds: window.bounds(),
+            scale: window.scale_factor(),
+        }
+    }
+
+    fn trace(&mut self, elapsed: Duration, window: &Window, cx: &App) {
+        let next = Self::read(window, cx);
+        println!(
+            "idle_render_ms={} pointer_changed={} hover_changed={} focus_changed={} activation_changed={} visibility_changed={} bounds_changed={} scale_changed={}",
+            elapsed.as_millis(),
+            self.pointer != next.pointer,
+            self.hovered != next.hovered,
+            self.focus != next.focus,
+            self.active != next.active,
+            self.visible != next.visible,
+            self.bounds != next.bounds,
+            self.scale != next.scale
+        );
+        *self = next;
+    }
+}
+
 pub struct Probe {
+    previous: Option<IdleSnapshot>,
     workload: Workload,
     start: Instant,
     renders: usize,
@@ -46,7 +91,10 @@ impl Showcase {
         cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let Ok(original_size) = view.update_in(cx, |this, window, cx| {
+                let idle = matches!(workload, Workload::Idle | Workload::Foundation);
                 this.probe = Some(Probe {
+                    previous: (idle && std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
+                        .then(|| IdleSnapshot::read(window, cx)),
                     workload,
                     start: Instant::now(),
                     renders: 0,
@@ -56,7 +104,7 @@ impl Showcase {
                     max_scroll: (0., 0.),
                 });
                 println!("probe_start={workload:?}");
-                if workload != Workload::Idle {
+                if !idle {
                     cx.notify();
                 }
                 window.viewport_size()
@@ -116,9 +164,13 @@ impl Showcase {
         probe.max_scroll.1 = probe.max_scroll.1.max(f32::from(offset.y).abs());
         probe.renders += 1;
         probe.samples.record(now);
-        let t = ping_pong(now.duration_since(probe.start));
+        let elapsed = now.duration_since(probe.start);
+        if let Some(previous) = &mut probe.previous {
+            previous.trace(elapsed, window, cx);
+        }
+        let t = ping_pong(elapsed);
         match probe.workload {
-            Workload::Idle => return None,
+            Workload::Idle | Workload::Foundation => return None,
             Workload::Motion => (),
             Workload::Scroll => self.scroll.set_offset(point(px(-480. * t), px(-880. * t))),
             Workload::Resize => {

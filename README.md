@@ -49,9 +49,16 @@ cargo run --offline --locked --release -p showcase
 | Ctrl+2 · Scrolling | Scroll horizontally, vertically or diagonally over the grid. Watch the input units and use Reset position. |
 | Ctrl+3 · Typography | Compare scripts, font fallback and baseline measurements. Mirror the sample rows. |
 | Ctrl+4 · Window & effects | Choose a backdrop. Try Escape, a second click, outside click and switching windows. The OS controls the final material. |
+| Ctrl+5 · Foundations | Try both Bold placements, Paste and the Font launcher. Compare host writes, Office 2024 settings, RTL and the Indonesian Bold label. |
 | Ctrl+D | Switch between the showcase light and dark palettes. |
 | Tab / Shift+Tab / Enter / Space | Traverse and activate controls. Focus cycles inside the open backdrop list. |
 | `cargo run --locked -p showcase -- --native` | Compare system chrome with the default custom Windows caption. |
+
+## Try the ribbon model
+
+On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
+
+Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Switch **Bold / Tebal**, **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band. This page demonstrates the public APIs with sample buttons. Reusable ribbon controls start in M2.
 
 ## Verify
 
@@ -67,6 +74,8 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL.
+
 ## Measure integrated graphics
 
 The Cargo package is still `showcase`. The executable is now `ribbonkit-showcase.exe`. On the work laptop, Windows and GPUI selected different GPUs for identical binaries with different filenames. Check the actual adapter in the sidebar or the `gpu_device` output.
@@ -76,6 +85,8 @@ After building release, run the [work laptop baseline](docs/performance.md) with
 ```powershell
 .\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Repeat 3
 ```
+
+Add `-Workload foundation` to measure the new page at idle. The default four workloads are unchanged. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
 
 ## Project notes
 

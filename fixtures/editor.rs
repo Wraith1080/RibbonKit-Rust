@@ -1,3 +1,4 @@
+//! Shared M1 authoring fixture for the portable tests and the showcase.
 use ribbonkit_core::{
     Command, CommandKind, ControlSize, Group, Launcher, Placement, RibbonDraft, Tab,
 };

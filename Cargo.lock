@@ -4853,6 +4853,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "ribbonkit-core",
+ "ribbonkit-themes",
 ]
 
 [[package]]

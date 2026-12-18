@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("debug","release")][string[]]$Profile = @("debug","release"),
-    [ValidateSet("idle","motion","scroll","resize")][string[]]$Workload = @("idle","motion","scroll","resize"),
+    [ValidateSet("idle","foundation","motion","scroll","resize")][string[]]$Workload = @("idle","motion","scroll","resize"),
     [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,

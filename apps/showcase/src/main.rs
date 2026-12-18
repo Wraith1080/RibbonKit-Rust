@@ -2,6 +2,9 @@
 
 #[cfg(feature = "visual-tests")]
 mod capture;
+#[path = "../../../fixtures/editor.rs"]
+mod editor;
+mod foundation;
 mod motion;
 mod palette;
 mod probe;
@@ -30,7 +33,16 @@ const SIDEBAR: f32 = 190.;
 actions!(
     showcase,
     [
-        Next, Previous, Dismiss, Replay, Theme, ShowMotion, ShowScroll, ShowType, ShowWindow
+        Next,
+        Previous,
+        Dismiss,
+        Replay,
+        Theme,
+        ShowMotion,
+        ShowScroll,
+        ShowType,
+        ShowWindow,
+        ShowFoundation
     ]
 );
 
@@ -40,10 +52,17 @@ enum Page {
     Scroll,
     Type,
     Window,
+    Foundation,
 }
 
 impl Page {
-    const ALL: [Self; 4] = [Self::Motion, Self::Scroll, Self::Type, Self::Window];
+    const ALL: [Self; 5] = [
+        Self::Motion,
+        Self::Scroll,
+        Self::Type,
+        Self::Window,
+        Self::Foundation,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -51,6 +70,7 @@ impl Page {
             Self::Scroll => "Scrolling",
             Self::Type => "Typography",
             Self::Window => "Window & effects",
+            Self::Foundation => "Foundations",
         }
     }
 }
@@ -67,6 +87,7 @@ struct Showcase {
     popup: bool,
     backdrop: WindowBackgroundAppearance,
     motion: Motion,
+    foundation: foundation::Foundation,
     scroll: ScrollHandle,
     last_input: String,
     adapter: String,
@@ -120,10 +141,10 @@ impl Showcase {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            page: if workload == Some(Workload::Scroll) {
-                Page::Scroll
-            } else {
-                Page::Motion
+            page: match workload {
+                Some(Workload::Scroll) => Page::Scroll,
+                Some(Workload::Foundation) => Page::Foundation,
+                _ => Page::Motion,
             },
             dark: false,
             rtl: false,
@@ -131,6 +152,7 @@ impl Showcase {
             popup: false,
             backdrop: WindowBackgroundAppearance::Opaque,
             motion: Motion::default(),
+            foundation: foundation::Foundation::new(cx),
             scroll: ScrollHandle::new(),
             last_input: "Waiting for wheel or touchpad input".into(),
             adapter,
@@ -160,6 +182,7 @@ impl Showcase {
 
     fn theme(&mut self, cx: &mut Context<Self>) {
         self.dark = !self.dark;
+        self.foundation.set_dark(self.dark);
         cx.notify();
     }
 
@@ -180,6 +203,7 @@ impl Showcase {
             .children(Page::ALL.into_iter().enumerate().map(|(i, page)| {
                 let selected = self.page == page;
                 control(page.name(), p)
+                    .role(Role::Tab)
                     .track_focus(&self.navigation[i])
                     .aria_selected(selected)
                     .h(px(40.))
@@ -300,6 +324,7 @@ impl Render for Showcase {
             Page::Scroll => self.scroll_view(p, cx),
             Page::Type => self.type_view(p, window, cx),
             Page::Window => self.window_view(p, cx),
+            Page::Foundation => self.foundation_view(p, cx),
         };
         // Leave the test area translucent only on the backdrop page.
         let backdrop =
@@ -324,6 +349,11 @@ impl Render for Showcase {
             .on_action(
                 cx.listener(|this, _: &ShowWindow, w, cx| this.navigate(Page::Window, w, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ShowFoundation, w, cx| {
+                    this.navigate(Page::Foundation, w, cx)
+                }),
+            )
             .size_full()
             .when_some(self.preview, |root, size| root.w(size.width).h(size.height))
             .flex()
@@ -341,15 +371,43 @@ impl Render for Showcase {
                     .flex_1()
                     .min_h_0()
                     .child(self.sidebar(p, window, cx))
-                    .child(div().flex_1().min_w_0().h_full().p(px(26.)).child(content)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .p(px(if self.page == Page::Foundation {
+                                18.
+                            } else {
+                                26.
+                            }))
+                            .child(content),
+                    ),
             )
     }
 }
 
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", Next, None),
+        KeyBinding::new("shift-tab", Previous, None),
+        KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("ctrl-r", Replay, None),
+        KeyBinding::new("ctrl-d", Theme, None),
+        KeyBinding::new("ctrl-1", ShowMotion, None),
+        KeyBinding::new("ctrl-2", ShowScroll, None),
+        KeyBinding::new("ctrl-3", ShowType, None),
+        KeyBinding::new("ctrl-4", ShowWindow, None),
+        KeyBinding::new("ctrl-5", ShowFoundation, None),
+    ]);
+}
+
 fn main() {
     #[cfg(feature = "visual-tests")]
-    if std::env::args().nth(1).as_deref() == Some("--capture") {
-        return capture::run();
+    match std::env::args().nth(1).as_deref() {
+        Some("--capture") => return capture::run(false),
+        Some("--capture-foundation") => return capture::run(true),
+        _ => {}
     }
     let started = Instant::now();
     let mut custom_chrome = cfg!(target_os = "windows");
@@ -358,23 +416,13 @@ fn main() {
         match arg.as_str() {
             "--native" => custom_chrome = false,
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
-            _ => panic!("Use --native or --probe=idle|motion|scroll|resize"),
+            _ => panic!("Use --native or --probe=idle|foundation|motion|scroll|resize"),
         }
     }
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            cx.bind_keys([
-                KeyBinding::new("tab", Next, None),
-                KeyBinding::new("shift-tab", Previous, None),
-                KeyBinding::new("escape", Dismiss, None),
-                KeyBinding::new("ctrl-r", Replay, None),
-                KeyBinding::new("ctrl-d", Theme, None),
-                KeyBinding::new("ctrl-1", ShowMotion, None),
-                KeyBinding::new("ctrl-2", ShowScroll, None),
-                KeyBinding::new("ctrl-3", ShowType, None),
-                KeyBinding::new("ctrl-4", ShowWindow, None),
-            ]);
+            bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1000.), px(650.)), cx);
             cx.open_window(
                 WindowOptions {

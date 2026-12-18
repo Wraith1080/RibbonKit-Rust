@@ -1,4 +1,5 @@
 //! Behavioral contract for a host with no UI framework.
+#[path = "../../../fixtures/editor.rs"]
 mod common;
 use common::editor;
 use ribbonkit_core::{

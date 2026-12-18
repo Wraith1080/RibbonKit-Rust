@@ -6,12 +6,18 @@ use std::{path::Path, time::Instant};
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 560;
 
-pub fn run() {
+pub fn run(foundation: bool) {
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
     gpui::Application::new_inaccessible(gpui_platform::current_platform(false))
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
+            crate::bind_keys(cx);
+            let (scene_width, scene_height) = if foundation {
+                (765, 540)
+            } else {
+                (WIDTH, HEIGHT)
+            };
             // set_scale_factor changes layout and painting but doesn't resize the swap chain.
             // Allocate enough physical pixels for the largest sample, then crop the padding.
             let width = px((WIDTH * 2 + 8) as f32);
@@ -27,10 +33,10 @@ pub fn run() {
                     ))),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         let mut demo = Showcase::new(window, cx, Instant::now(), true, None);
-                        demo.preview = Some(size(px(WIDTH as f32), px(HEIGHT as f32)));
+                        demo.preview = Some(size(px(scene_width as f32), px(scene_height as f32)));
                         demo
                     })
                 },
@@ -61,19 +67,51 @@ pub fn run() {
                         break;
                     }
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../artifacts/dpi");
+                if foundation {
+                    for key in ["ctrl-5", "ctrl-d"] {
+                        cx.update_window(handle.into(), |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            assert!(
+                                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx)
+                            );
+                        })
+                        .expect("exercise foundation shortcut");
+                    }
+                    handle
+                        .update(cx, |this, window, cx| {
+                            assert!(this.page == Page::Foundation && this.dark);
+                            this.check_foundation_focus(window, cx);
+                        })
+                        .expect("check focus recovery");
+                }
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if foundation {
+                    "../../artifacts/foundation"
+                } else {
+                    "../../artifacts/dpi"
+                });
                 std::fs::create_dir_all(&out).expect("create capture directory");
                 for percent in [100, 125, 150, 200] {
-                    for (page, name) in [
-                        (Page::Motion, "motion"),
-                        (Page::Type, "type"),
-                        (Page::Window, "popup"),
-                    ] {
+                    let scenes: &[(Page, &str)] = if foundation {
+                        &[
+                            (Page::Foundation, "light-compact-ltr"),
+                            (Page::Foundation, "dark-touch-rtl"),
+                        ]
+                    } else {
+                        &[
+                            (Page::Motion, "motion"),
+                            (Page::Type, "type"),
+                            (Page::Window, "popup"),
+                        ]
+                    };
+                    for &(page, name) in scenes {
                         handle
                             .update(cx, |this, window, cx| {
                                 this.page = page;
                                 this.rtl = page == Page::Type;
-                                this.dark = page == Page::Window;
+                                this.dark = page == Page::Window || name == "dark-touch-rtl";
+                                if foundation {
+                                    this.foundation.capture(this.dark);
+                                }
                                 this.popup = page == Page::Window;
                                 window.set_scale_factor(percent as f32 / 100.);
                                 cx.notify();
@@ -86,8 +124,8 @@ pub fn run() {
                             })
                             .expect("draw scene")
                             .expect("read back scene");
-                        let w = WIDTH * percent / 100;
-                        let h = HEIGHT * percent / 100;
+                        let w = (scene_width * percent + 50) / 100;
+                        let h = (scene_height * percent + 50) / 100;
                         assert!(
                             image.width() >= w && image.height() >= h,
                             "target {:?} too small for {w}x{h}",
@@ -100,6 +138,9 @@ pub fn run() {
                         let content = scene.get_pixel(w - 5, h - 5);
                         assert_eq!((sidebar[3], content[3]), (255, 255));
                         assert_ne!(sidebar, content, "missing layout at {percent}%");
+                        if foundation {
+                            verify_foundation(&scene, percent, name == "dark-touch-rtl");
+                        }
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
@@ -112,4 +153,40 @@ pub fn run() {
             })
             .detach();
         });
+}
+
+// Sample solid interiors at the minimum logical size. Keep glyph rasterization
+// out of the assertions and allow a few pixels of vertical font variation.
+fn verify_foundation(scene: &image::RgbaImage, scale: u32, dark_rtl: bool) {
+    let at = |x: u32, y: u32| scene.get_pixel(x * scale / 100, y * scale / 100).0;
+    let (marker_x, marker_y, marker, body, footer_y) = if dark_rtl {
+        (
+            706,
+            187,
+            [0x75, 0xb6, 0xe8, 255],
+            [0x20, 0x20, 0x20, 255],
+            502,
+        )
+    } else {
+        (246, 177, [0x2b, 0x57, 0x9a, 255], [255; 4], 460)
+    };
+    assert_eq!(at(231, 215), body, "body at {scale}%");
+    assert!(
+        (marker_y - 4..=marker_y + 4).any(|y| at(marker_x, y) == marker),
+        "selected tab at {scale}%"
+    );
+    assert!(
+        (footer_y - 4..=footer_y + 4).any(|y| at(215, y) == marker),
+        "footer at {scale}%"
+    );
+    if dark_rtl {
+        // The large checked Bold has moved right of the smaller favorite.
+        for (x, y) in [(580, 225), (370, 261)] {
+            assert_eq!(
+                at(x, y),
+                [0x23, 0x3f, 0x59, 255],
+                "checked fill at {scale}%"
+            );
+        }
+    }
 }

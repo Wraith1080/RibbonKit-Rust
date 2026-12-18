@@ -50,6 +50,19 @@ On this laptop, three byte-identical copies of the original release executable p
 
 The Cargo binary is now named `ribbonkit-showcase`. We ran the new release build on Intel, then a SHA-256-identical copy named `showcase.exe` on NVIDIA using the same measurement script with the executable path changed. Both sets ran without nvidia-smi or PresentMon. A deliberate Intel check on the NVIDIA copy rejected the run. No Windows settings or GPUI sources changed.
 
+## Foundation idle check
+
+On 18 December 2026 the M1-D release build ran on AC at 125% using Intel(R) Graphics, driver 32.0.101.8804. Each workload had a two-second warm-up and a six-second observation. These single checks with idle tracing enabled are separate from the M0 medians.
+
+| Page | Root renders | Sample CPU % | Working set MiB | Private MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Motion at rest | 0 | 0.195 | 108.9 | 77.6 |
+| Foundations | 0 | 0.137 | 107.1 | 76.0 |
+
+The [optional idle trace](../README.md#measure-integrated-graphics) compares window state only on existing callbacks. A separate debug run using `--native --probe=foundation` with deliberately injected pointer moves recorded two renders. Both showed a pointer change. A change between snapshots indicates correlation only. Input can also occur and revert between samples.
+
+Earlier intermittent callbacks predate the trace. Concurrent video conferencing could affect frame timing through resource contention. The render count alone cannot show GPU saturation or identify the cause. For a comparison, repeat the same workload with and without the call under matching conditions and record GPU engine activity separately.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

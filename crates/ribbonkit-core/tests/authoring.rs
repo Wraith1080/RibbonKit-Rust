@@ -5,6 +5,7 @@ use ribbonkit_core::{
 };
 use std::ptr;
 
+#[path = "../../../fixtures/editor.rs"]
 mod common;
 use common::editor;
 

@@ -13,6 +13,8 @@ path = "src/main.rs"
 visual-tests = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
 
 [dependencies]
+ribbonkit-core = { path = "../../crates/ribbonkit-core" }
+ribbonkit-themes = { path = "../../crates/ribbonkit-themes" }
 gpui.workspace = true
 gpui_platform.workspace = true
 image = { version = "=0.25.10", optional = true, default-features = false, features = ["png"] }
