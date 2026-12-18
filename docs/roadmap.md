@@ -1,6 +1,8 @@
 # Parity and roadmap
 
-[M1](m1.md) covers authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 in the showcase exercises both libraries. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads. The next milestone introduces reusable GPUI controls for buttons, groups, tabs and launchers.
+[M1](m1.md) verified authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 exercises both libraries through diagnostic controls. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads.
+
+**[M2 is proposed for owner review](m2.md).** Start with M2-A, portable fixed layout and the remaining Office 2024 measurements. M2-B introduces `ribbonkit-gpui` and proves host delivery and Windows accessibility on a small ribbon. Complete composition, input and accessibility before replacing the Ctrl+5 presenters. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance). See the [seven slices and effort levels](m2.md#implementation-sequence).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -14,11 +16,11 @@ The separate Professional Ribbon Custom Control for WPF checkout was inspected r
 
 | Area | WPF primary reference | WinForms comparison | Rust disposition |
 | --- | --- | --- | --- |
-| Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | Start with WPF Office 2024 base tokens, dark overrides and per-ribbon accent rules. Keep geometry independent. M0 has a demo palette only. |
-| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | Measure WPF-style content and padding. Preserve group composition, size sequences and logical insets before adding reduction. |
+| Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | M1 resolves Office 2024 light, dark and accent roles. M2 adds template metrics, keyboard focus and indicator roles for the opaque controls. |
+| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | M2 measures fixed presentations and logical group columns. M3 uses those widths for reduction, collapse and overflow. |
 | Commands | Commands, toggles, splits, launchers, input fields and resizable galleries | Native control and gallery presenters, split state and icon support | Preserve WPF source identity across copies. Check the current binding after click and execute at most once. |
 | Context and navigation | QAT, contextual placement, Backstage and More | QAT editing, contextual insertion, Backstage navigation and overflow | Preserve stable command IDs, contextual order, focus restoration and permission behavior. |
-| Keyboard and access | KeyTips, UIA peers, localized strings and RTL | Native UIA providers, focus navigation and RTL | M0 probes AccessKit, keyboard, multilingual samples and row mirroring. Design actual ribbon semantics throughout. |
+| Keyboard and access | KeyTips, UIA peers, localized strings and RTL | Native UIA providers, focus navigation and RTL | M1 verified shared toggles and disabled state on Windows. M2 makes IDs, directional navigation, focus repair and UIA part of the reusable controls. Audit each later surface as it arrives. |
 | Window effects | System backdrops, Aero, Glass and Crystal presentations | Mica, Acrylic, Aero and solid rendering | Separate OS backdrops from application effects. Study live refraction independently. |
 | Workspaces | Emulated MDI, modal and merge contributions | Native MDI and RibbonMergeSource | Design host-neutral contribution data and deterministic unmerge. No HWND dependency in the model. |
 | Customization and tools | Customization, feature availability, visual editing | Runtime permissions, ribbon and standalone merge source editors | Separate user preferences from host policy. Studio should preview contributed tabs and target groups independently. |
@@ -33,8 +35,8 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | --- | --- | --- |
 | M0 | GPUI technical proof of concept | Integrated graphics costs, input, platform limits, visual tests and owner decision |
 | [M1](m1.md) | Ribbon core and Office 2024 | Identity, session behavior, theme roles, logical metrics and an integrated GPU showcase check |
-| M2 | Buttons, groups, tabs and launchers | Focus, invocation, indicators and names |
-| M3 | Adaptive layout, collapsing and scrolling | Measure tiers, determinism, clipping and smooth physical scrolling |
+| [M2](m2.md) | Reusable classic GPUI ribbon, tabs, groups, buttons, toggles and launchers | Fixed Small, Medium and Large presentations, Office 2024, host delivery, keyboard, UIA, RTL, DPI and active Intel costs |
+| M3 | Adaptive layout, collapsing, overflow and scrolling | Reuse measured widths, add deterministic size tiers, dedicated scroll controls and smooth physical scrolling |
 | M4 | Split buttons, dropdowns, galleries and inputs | Popup boundaries, dismissal, editing and IME |
 | M5 | Simplified mode | Priority, overflow, toggles and temporary expansion |
 | M6 | Quick Access Toolbar and contextual tabs | Stable ordering, overflow and icon tint |
