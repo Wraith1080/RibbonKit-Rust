@@ -79,7 +79,7 @@ Run the helper once in each new PowerShell session from the repository root. In 
 
 Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
 
-Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. M3 adds adaptive sizing, overflow and dedicated buttons with animated scrolling for both the body and the tab headers.
+Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. The [M3 plan](docs/m3.md) covers adaptive sizing, collapsed groups, animated scroll buttons for the body and tab headers, and minimization.
 
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
@@ -151,6 +151,7 @@ Keep the window visible and untouched throughout each run. Each `long_interval` 
 - [M0 findings, architecture and manual checks](docs/m0.md)
 - [M1 plan for ribbon core and Office 2024](docs/m1.md)
 - [M2 controls plan and fixed layout verification](docs/m2.md)
+- [M3 plan for adaptive classic ribbons](docs/m3.md)
 - [Laptop results and profiling instructions](docs/performance.md)
 - [Feature parity and roadmap](docs/roadmap.md)
 - [Dependencies, licensing and generated files](docs/development.md)

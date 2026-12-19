@@ -4,9 +4,9 @@
 
 **[M2-F](m2.md#m2-f-switch-foundations) makes the reusable ribbon the only Foundations page.** Run the showcase and press Ctrl+5. Try Language, RTL, Lock Home and Lock Clipboard. The page combines [fixed layout](m2.md#m2-a-fixed-layout), [the GPUI mount](m2.md#m2-b-gpui-preview), [visual composition](m2.md#m2-c-visual-composition), [input and focus](m2.md#m2-d-input-and-focus) and [accessibility and language](m2.md#m2-e-accessibility-and-language). Track missing Windows structure and offscreen signals, intermittent foreground focus reporting and silent native capture loss before sign-off.
 
-**[M2-G](m2.md#m2-g-measurements-and-review) is ready for owner review.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
+**[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**Next after review is M3 planning.** Define adaptive sizing, collapse and overflow with the [two independent scrollers and motion behavior](#m3-scrolling-and-animation). Carry the M2 performance and accessibility checks into each slice.
+**[M3 is planned for owner review](m3.md#implementation-sequence).** Start with [M3-A](m3.md#m3-a-first-change) at Extra High after review. Preserve the M2-G release binary before building. Prove the authored size sequences and reduction order in core first. Follow with measurements, live fitting, [two independent scrollers and motion](#m3-scrolling-and-animation), collapsed group flyouts, minimization and [Intel verification](m3.md#intel-performance-review).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -40,7 +40,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | M0 | GPUI technical proof of concept | Integrated graphics costs, input, platform limits, visual tests and owner decision |
 | [M1](m1.md) | Ribbon core and Office 2024 | Identity, session behavior, theme roles, logical metrics and an integrated GPU showcase check |
 | [M2](m2.md) | Reusable classic GPUI ribbon, tabs, groups, buttons, toggles and launchers | Fixed Small, Medium and Large presentations, Office 2024, host delivery, keyboard, UIA, RTL, DPI and active Intel costs |
-| M3 | Adaptive layout, collapsing, overflow and scrolling | Reuse measured widths, add deterministic size tiers, separate scroll buttons and animated scrolling for both the tab headers and ribbon body |
+| [M3](m3.md) | Adaptive classic layout, collapsed groups, scrolling and minimization | Reduce groups before scrolling, preserve focus and automation identity in flyouts, verify both scrollers and tab motion on Intel |
 | M4 | Split buttons, dropdowns, galleries and inputs | Popup boundaries, dismissal, editing and IME |
 | M5 | Simplified mode | Priority, overflow, toggles and temporary expansion |
 | M6 | Quick Access Toolbar and contextual tabs | Stable ordering, overflow and icon tint |
@@ -56,11 +56,11 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 
 ### M3 scrolling and animation
 
-Give the tab strip and ribbon body independent left and right scroll buttons. Show each direction only while more content is reachable. Support press and hold, RTL, wheel and horizontal touchpad input. Animate discrete scrolls, retarget repeated input from the current position, and keep direct panning responsive. Preserve immediate keyboard and automation focus reveal. Respect reduced motion, stop requesting frames at rest and check both paths on Intel.
+[M3-D and M3-E](m3.md#independent-scrollers) give the tab strip and ribbon body independent start and end buttons. Show a direction only while more content is reachable. Support press and hold, RTL, wheel and horizontal touchpad input. Animate discrete scrolls, retarget repeated input from the displayed position and keep direct panning responsive. Preserve immediate keyboard and automation reveal. Respect reduced motion and stop requesting frames at rest.
 
-The WPF template in `Controls.RibbonChrome.xaml` binds separate repeat buttons to `PART_TabScroll` and `PART_ContentScroll`. `RibbonScrollContentHost.cs` accumulates targets and invalidates superseded animations. Compare both hosts with `RibbonGroupsPanelTests.cs` and `CrystalContextualTests.cs` when planning M3.
+WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls only the residual extent after the live groups panel has tried its [reduction order](m3.md#pure-fit-contract). [M3-F and M3-G](m3.md#collapsed-groups-and-minimization) add full-size group flyouts and the temporary body of a minimized ribbon. The simplified and QAT overflow menus stay in M5 and M6.
 
-Plan a separate motion review for the sliding selection marker and the incoming tab content. WPF defines `TabMarker`, `TabSwitch` and `RibbonScroll` independently in `RibbonAnimation.cs`. Its subtle settings use 130 ms for the incoming content and 160 ms for scrolling. Use these as comparison points. Validate interruption, focus and hit testing on the moving surface before choosing Rust timings.
+[M3-H](m3.md#motion-policy) separately reviews the sliding selection marker, incoming tab content and temporary body. Start with WPF's subtle timings of 180, 130 and 180 ms respectively, alongside the 160 ms scroll comparison. Verify interrupted animations, hit testing, focus and accessible bounds on Intel before choosing Rust timings.
 
 ### Longer-term research
 
