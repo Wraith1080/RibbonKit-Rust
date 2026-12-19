@@ -2,7 +2,7 @@ use crate::{Ribbon, accessibility::Control, presentation::Node};
 use gpui::{
     BoxShadow, Context, Div, Rgba, Role, Stateful, Toggled, Window, div, prelude::*, px, rgb, svg,
 };
-use ribbonkit_core::{Input, Target};
+use ribbonkit_core::Target;
 use ribbonkit_themes::{
     ButtonState, Direction, Font, Insets, Rect, Rgb,
     layout::{ButtonBox, GroupBox, HeaderBox, LauncherBox},
@@ -47,9 +47,9 @@ impl Ribbon {
 
     fn leaf(&self, target: &Target, bounds: Rect, parent: Rect, cx: &Context<Self>) -> Control {
         let node = &self.view.nodes[target];
-        let (role, input) = match target {
-            Target::Tab(id) => (Role::Tab, Input::SelectTab(id.clone())),
-            Target::Placement(id) => (Role::Button, Input::Activate(id.clone())),
+        let role = match target {
+            Target::Tab(_) => Role::Tab,
+            Target::Placement(_) => Role::Button,
             _ => unreachable!("only headers and placements accept input"),
         };
         let handle = self.handles.get(target);
@@ -83,7 +83,11 @@ impl Ribbon {
             _ => unreachable!(),
         }
         if let Some(handle) = handle {
-            button = self.bind(button.group(node.id.clone()).track_focus(handle), input, cx);
+            button = self.bind(
+                button.group(node.id.clone()).track_focus(handle),
+                target.clone(),
+                cx,
+            );
         }
         Control {
             clip: Some(if role == Role::Tab {
@@ -172,7 +176,10 @@ impl Ribbon {
             _ => false,
         };
         let pressed = self.keyboard_focus.as_ref() == Some(key)
-            && matches!((&self.press, key), (Some((Input::Activate(id), crate::input::Press::Enter | crate::input::Press::Space)), Target::Placement(target)) if id == target);
+            && self
+                .press
+                .as_ref()
+                .is_some_and(|a| &a.target == key && a.button != crate::input::Press::Mouse);
         ButtonState {
             checked,
             pressed,
@@ -186,8 +193,10 @@ impl Ribbon {
         let fill = colors.button_layers(state).fill();
         // GPUI's group_active also responds to secondary buttons. Use the
         // armed primary route and the group's clipped hover area instead.
-        let held = matches!((&self.press, key),
-            (Some((Input::Activate(id), crate::input::Press::Mouse)), Target::Placement(target)) if id == target);
+        let held = self
+            .press
+            .as_ref()
+            .is_some_and(|a| &a.target == key && a.button == crate::input::Press::Mouse);
         let hover = ink(if held { colors.pressed } else { colors.hover });
         let group = &self.view.nodes[key].id;
         self.place(rect, target)
@@ -248,6 +257,8 @@ impl Ribbon {
                 svg()
                     .data(glyph)
                     .size(px(theme.metrics().launcher_glyph_size))
+                    .relative()
+                    .top(px(theme.metrics().launcher_glyph_offset_y))
                     .text_color(ink(theme.colors().secondary_text)),
             );
         self.outline(
@@ -297,6 +308,34 @@ impl Ribbon {
         }
     }
 
+    // Paint underneath both viewports. The shadow can cross the seam at
+    // the strip without dimming its text and active marker.
+    fn body_card(&self, card: Rect) -> Div {
+        let theme = &self.options.theme;
+        let colors = theme.colors();
+        let m = theme.metrics();
+        let shadow = m.body_shadow;
+        div()
+            .absolute()
+            .top(px(card.top))
+            .left(px(m.body_margin.start))
+            .right(px(m.body_margin.end))
+            .h(px(card.height))
+            .bg(ink(colors.body))
+            .rounded(px(m.body_radius))
+            .shadow(vec![BoxShadow {
+                color: gpui::black().opacity(shadow.opacity),
+                offset: gpui::point(px(0.), px(shadow.offset_y)),
+                // GPUI's shader takes sigma. Approximate the theme's visible
+                // blur radius with three standard deviations.
+                blur_radius: px(shadow.blur_radius / 3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .border(px(m.body_border))
+            .border_color(ink(colors.body_border))
+    }
+
     fn panel(
         &self,
         id: &gpui::SharedString,
@@ -316,8 +355,6 @@ impl Ribbon {
             layout.body.height,
         );
         let frame = m.frame(layout, layout.body.width);
-        let card = frame.card;
-        let shadow = m.body_shadow;
         let button = div()
             .id(id.clone())
             .accessibility_id(id.clone())
@@ -327,26 +364,7 @@ impl Ribbon {
             .flex_none()
             .w_full()
             .h(px(layout.body.height))
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(card.top - parent.top))
-                    .left(px(m.body_margin.start))
-                    .right(px(m.body_margin.end))
-                    .h(px(card.height))
-                    .bg(ink(colors.body))
-                    .rounded(px(m.body_radius))
-                    .shadow(vec![BoxShadow {
-                        color: gpui::black().opacity(shadow.opacity),
-                        offset: gpui::point(px(0.), px(shadow.offset_y)),
-                        blur_radius: px(shadow.blur_radius),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .border(px(m.body_border))
-                    .border_color(ink(colors.body_border)),
-            );
+            .overflow_hidden();
         let mut content = div();
         let mut reveal = None;
         for group in &layout.groups {
@@ -406,11 +424,7 @@ impl Render for Ribbon {
         let layout = &self.view.layout;
         let colors = options.theme.colors();
         let parent = Rect::new(0., 0., layout.strip.width, layout.strip.height);
-        let frame = options
-            .theme
-            .metrics()
-            .frame(layout, layout.strip.width)
-            .strip;
+        let frame = options.theme.metrics().frame(layout, layout.strip.width);
         let header =
             self.header_anchor
                 .update(focused.as_ref(), self.session.selected_tab(), &self.strip);
@@ -419,7 +433,12 @@ impl Render for Ribbon {
             .iter()
             .find(|h| Some(&h.id) == header)
             .map(|h| (Target::Tab(h.id.clone()), h.target));
-        let content = div().children(layout.headers.iter().map(|h| self.header(h, frame, cx)));
+        let content = div().children(
+            layout
+                .headers
+                .iter()
+                .map(|h| self.header(h, frame.strip, cx)),
+        );
         let strip: Stateful<Div> = div()
             .id(options.ids.strip.clone())
             .accessibility_id(options.ids.strip.clone())
@@ -428,16 +447,41 @@ impl Render for Ribbon {
             .flex_none()
             .w_full()
             .h(px(layout.strip.height))
-            .bg(ink(colors.tab_strip))
             .overflow_hidden()
             .child(
                 self.strip
-                    .viewport(content, frame, parent, reveal, self, cx),
+                    .viewport(content, frame.strip, parent, reveal, self, cx),
             );
         div()
             .id(options.ids.root.clone())
             .accessibility_id(options.ids.root.clone())
             .role(Role::Pane)
+            .on_modifiers_changed(
+                cx.listener(|r, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    if event.modifiers.modified()
+                        && r.press
+                            .as_ref()
+                            .is_some_and(|a| a.button != crate::input::Press::Mouse)
+                    {
+                        r.cancel_press(cx);
+                    }
+                }),
+            )
+            // Leaf click pairing runs first. A remaining arm means GPUI
+            // rejected the release (different key, modifiers or lost focus).
+            .on_key_up(cx.listener(|r, event: &gpui::KeyUpEvent, _, cx| {
+                if r.press
+                    .as_ref()
+                    .is_some_and(|a| a.button != crate::input::Press::Mouse)
+                {
+                    r.cancel_press(cx);
+                }
+                if !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .aria_label(options.name.clone())
             .flex()
             .flex_col()
@@ -445,6 +489,19 @@ impl Render for Ribbon {
             .w_full()
             .h(px(layout.height()))
             .bg(ink(colors.surround))
+            .when(colors.tab_strip != colors.surround, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .w_full()
+                        .h(px(layout.strip.height))
+                        .bg(ink(colors.tab_strip)),
+                )
+            })
+            .when(self.view.panel.is_some(), |root| {
+                root.child(self.body_card(frame.card))
+            })
             .child(Control {
                 clip: None,
                 button: strip,

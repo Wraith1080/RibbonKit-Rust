@@ -46,10 +46,10 @@ pub struct Ribbon {
     pub(super) body: Scroll,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
-    entry: Option<Target>,
+    pub(super) entry: Option<Target>,
     pub(super) suspended: bool,
     pub(super) generation: u64,
-    pub(super) press: Option<(Input, crate::input::Press)>,
+    pub(super) press: Option<Rc<crate::input::Armed>>,
     pub(super) sink: Sink,
 }
 
@@ -83,10 +83,10 @@ impl Ribbon {
             press: None,
             sink: Rc::new(sink),
         };
-        this.reconcile_focus(window, cx);
+        this.reconcile_focus(None, window, cx);
         cx.observe_window_activation(window, |this, w, cx| {
-            if !w.is_window_active() && this.press.take().is_some() {
-                cx.notify();
+            if !w.is_window_active() {
+                this.cancel_press(cx);
             }
         })
         .detach();
@@ -126,7 +126,7 @@ impl Ribbon {
             if visibility {
                 self.refresh(window, cx);
             } else if eligibility {
-                self.reconcile_focus(window, cx);
+                self.reconcile_focus(None, window, cx);
             }
             self.notify(previous, cx);
         }
@@ -251,7 +251,7 @@ impl Ribbon {
         false
     }
 
-    fn exit(&self, window: &mut Window, cx: &mut App) {
+    pub(super) fn exit(&self, window: &mut Window, cx: &mut App) {
         if let Some(fallback) = &self.options.fallback {
             window.focus(fallback, cx);
         } else {
@@ -259,64 +259,34 @@ impl Ribbon {
         }
     }
 
-    fn invalidate_input(&mut self) {
+    pub(super) fn invalidate_input(&mut self) {
         self.press = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.project(window);
-        self.reconcile_focus(window, cx);
+        let previous = self.project(window);
+        self.reconcile_focus(Some(&previous), window, cx);
     }
 
-    fn project(&mut self, window: &Window) {
+    fn project(&mut self, window: &Window) -> Presentation {
         if self.view.scale != window.scale_factor() {
             self.cache.clear();
         }
-        self.view = Presentation::new(
+        let view = Presentation::new(
             &self.session,
             &self.options,
             &self.icons,
             window,
             &mut self.cache,
         );
+        std::mem::replace(&mut self.view, view)
     }
 
     pub(super) fn update_scale(&mut self, window: &Window) {
         if self.view.scale != window.scale_factor() {
             self.project(window);
             self.invalidate_input();
-        }
-    }
-
-    fn reconcile_focus(&mut self, window: &mut Window, cx: &mut App) {
-        self.invalidate_input();
-        let mut old = std::mem::take(&mut self.handles);
-        self.entry = None;
-        for target in &self.view.order {
-            let enabled = match target {
-                Target::Placement(id) => self.session.placement_state(id),
-                _ => self.session.state(target),
-            }
-            .is_ok_and(|s| s.visible && s.enabled);
-            if !enabled {
-                continue;
-            }
-            if let Target::Tab(id) = target
-                && (self.entry.is_none() || self.session.selected_tab() == Some(id))
-            {
-                self.entry = Some(target.clone());
-            }
-            let handle = old.remove(target).unwrap_or_else(|| cx.focus_handle());
-            let stop = matches!(target, Target::Placement(_));
-            self.handles.insert(target.clone(), handle.tab_stop(stop));
-        }
-        if let Some(target) = &self.entry {
-            let handle = self.handles.get_mut(target).unwrap();
-            *handle = handle.clone().tab_stop(true);
-        }
-        if old.values().any(|h| h.is_focused(window)) && !self.focus_entry(window, cx) {
-            self.exit(window, cx);
         }
     }
 }

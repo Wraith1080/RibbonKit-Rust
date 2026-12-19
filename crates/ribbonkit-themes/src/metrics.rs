@@ -60,6 +60,8 @@ pub struct Metrics {
     pub button: ButtonMetrics,
     pub launcher: Size,
     pub launcher_glyph_size: f32,
+    /// Optical adjustment from the center of the Segoe UI caption line box.
+    pub launcher_glyph_offset_y: f32,
     pub launcher_gap: f32,
     pub launcher_radius: f32,
     density: Density,
@@ -131,6 +133,7 @@ impl Metrics {
             },
             launcher: Size::new(launcher_width, 14.0),
             launcher_glyph_size: 8.,
+            launcher_glyph_offset_y: 1.,
             launcher_gap: 4.,
             launcher_radius: 2.,
             density,

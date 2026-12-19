@@ -138,10 +138,40 @@ fn clipboard_has_a_large_command_beside_three_medium_commands() {
         assert_eq!(item.column, 1);
         assert_eq!(
             item.target,
-            Rect::new(72., 43.5 + 22. * i as f32, 60.25, 22.)
+            Rect::new(72., 49.5 + 22. * i as f32, 60.25, 22.)
         );
         assert_eq!(item.icon.unwrap().width, 16.);
         assert_eq!(item.label.unwrap().start, 98.);
+    }
+}
+
+#[test]
+fn medium_rows_align_across_groups_with_and_without_large_commands_and_icons() {
+    let mut d = draft(&[Large, Medium, Medium, Medium, Medium]);
+    let mut editing = Group::new("editing", "Editing");
+    editing.layout = GroupLayout::Columns;
+    for id in ["find", "replace", "select"] {
+        let mut item = Placement::new(id, "edit");
+        item.size = Medium;
+        editing.items.push(item);
+    }
+    d.tabs[0].groups.push(editing);
+    let session = RibbonSession::new(d.build().unwrap());
+    for density in [Density::Compact, Density::Touch] {
+        let mut host = Fixture {
+            medium: Size::new(30., 15.),
+            ..Default::default()
+        };
+        let plan = metrics(density).layout(&session, &mut host).unwrap();
+        let clipboard = &plan.groups[0].items;
+        let editing = &plan.groups[1].items;
+        for (with_icon, text_only) in clipboard[1..4].iter().zip(editing) {
+            assert!(with_icon.icon.is_some() && text_only.icon.is_none());
+            assert_eq!(with_icon.target.top, text_only.target.top);
+            assert_eq!(with_icon.target.height, text_only.target.height);
+            assert_eq!(with_icon.label.unwrap().top, text_only.label.unwrap().top);
+        }
+        assert_eq!(clipboard[4].target.top, editing[0].target.top);
     }
 }
 

@@ -1,0 +1,559 @@
+use crate::{Ribbon, RibbonOptions, SelectionChanged};
+use gpui::{
+    Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px,
+};
+use ribbonkit_core::{
+    Command, CommandKind, ControlSize, Group, GroupLayout, Launcher, Placement, RibbonDraft,
+    RibbonSession, Tab, Target, Update,
+};
+use ribbonkit_themes::Direction;
+use std::{cell::RefCell, rc::Rc};
+
+gpui::actions!(interaction_tests, [HostShortcut]);
+
+fn draft() -> RibbonDraft {
+    let mut home = Tab::new("home", "Home");
+    let mut group = Group::new("font", "Font");
+    group.layout = GroupLayout::Columns;
+    for name in ["bold", "top", "middle", "bottom"] {
+        let mut item = Placement::new(name, if name == "bold" { "toggle" } else { "edit" });
+        if name != "bold" {
+            item.size = ControlSize::Medium;
+        }
+        group.items.push(item);
+    }
+    let mut launcher = Launcher::new("more", "Font options");
+    launcher.visible = true;
+    group.launcher = Some(launcher);
+    let mut last = Group::new("last", "Last");
+    last.items.push(Placement::new("paste", "edit"));
+    home.groups = vec![group, last];
+    RibbonDraft {
+        commands: vec![
+            Command::new("toggle", "Bold", CommandKind::Toggle),
+            Command::new("edit", "Edit", CommandKind::Action),
+        ],
+        tabs: vec![
+            home,
+            Tab::new("hidden", "Hidden"),
+            Tab::new("disabled", "Disabled"),
+            Tab::new("view", "View"),
+        ],
+    }
+}
+
+fn target(id: &str) -> Target {
+    if matches!(id, "home" | "view" | "hidden" | "disabled") {
+        Target::Tab(id.into())
+    } else {
+        Target::Placement(id.into())
+    }
+}
+
+struct Host {
+    before: FocusHandle,
+    after: FocusHandle,
+    ribbons: Vec<Entity<Ribbon>>,
+    clicks: Rc<RefCell<Vec<String>>>,
+    selections: usize,
+    propagated: Vec<String>,
+}
+
+impl Host {
+    fn new(window: &mut Window, cx: &mut Context<Self>, count: usize) -> Self {
+        let before = cx.focus_handle().tab_stop(true);
+        let after = cx.focus_handle().tab_stop(true);
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let definition = std::sync::Arc::new(draft().build().unwrap());
+        let ribbons = (0..count)
+            .map(|index| {
+                let mut session = RibbonSession::new(definition.clone());
+                session
+                    .apply([
+                        Update::Visible(target("hidden"), false),
+                        Update::Enabled(target("disabled"), false),
+                    ])
+                    .unwrap();
+                let options = RibbonOptions::try_new(&format!("editor{index}"), "Commands")
+                    .unwrap()
+                    .fallback_focus(before.clone())
+                    .diagnostics(true);
+                let log = clicks.clone();
+                let ribbon = cx.new(|cx| {
+                    Ribbon::new(session, options, window, cx, move |activation, _, _| {
+                        log.borrow_mut()
+                            .push(format!("{index}/{}", activation.placement));
+                    })
+                });
+                cx.subscribe(&ribbon, |this, _, _: &SelectionChanged, _| {
+                    this.selections += 1
+                })
+                .detach();
+                ribbon
+            })
+            .collect();
+        window.focus(&before, cx);
+        Self {
+            before,
+            after,
+            ribbons,
+            clicks,
+            selections: 0,
+            propagated: vec![],
+        }
+    }
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_action(
+                cx.listener(|this, _: &HostShortcut, _, _| this.propagated.push("shortcut".into())),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        w.focus_prev(cx)
+                    } else {
+                        w.focus_next(cx)
+                    }
+                } else {
+                    this.propagated.push(event.keystroke.key.clone());
+                }
+            }))
+            .child(div().id("before").track_focus(&self.before))
+            .children(self.ribbons.iter().cloned())
+            .child(div().id("after").track_focus(&self.after))
+    }
+}
+
+fn focus(cx: &mut VisualTestContext, ribbon: &Entity<Ribbon>, id: &str) {
+    cx.update(|w, a| {
+        let h = ribbon.read(a).handles[&target(id)].clone();
+        w.focus(&h, a);
+    });
+    cx.run_until_parked();
+}
+
+fn expect(cx: &mut VisualTestContext, ribbon: &Entity<Ribbon>, id: &str) {
+    cx.run_until_parked();
+    cx.update(|w, a| {
+        let r = ribbon.read(a);
+        assert_eq!(
+            r.handles
+                .iter()
+                .find(|(_, h)| h.is_focused(w))
+                .map(|(k, _)| k),
+            Some(&target(id))
+        );
+    });
+}
+
+fn edge(cx: &mut VisualTestContext, key: &'static str, down: bool, held: bool) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    if down {
+        cx.simulate_event(KeyDownEvent {
+            keystroke,
+            is_held: held,
+            prefer_character_input: false,
+        });
+    } else {
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+}
+
+#[test]
+fn physical_arrows_logical_home_end_and_launchers_in_both_directions() {
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let mut app = TestAppContext::single();
+        let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+        let ribbon = cx.update(|_, a| host.read(a).ribbons[0].clone());
+        cx.update(|_, a| ribbon.update(a, |r, cx| r.set_direction(direction, cx)));
+        let (next, prev) = if direction == Direction::Ltr {
+            ("right", "left")
+        } else {
+            ("left", "right")
+        };
+        for (key, id) in [
+            ("tab", "home"),
+            (next, "view"),
+            ("down", "view"),
+            (next, "home"),
+            (prev, "view"),
+            ("home", "home"),
+            ("end", "view"),
+            ("home", "home"),
+            ("down", "bold"),
+            (next, "middle"),
+            ("up", "top"),
+            ("down", "middle"),
+            ("down", "bottom"),
+            ("down", "more"),
+            ("up", "bottom"),
+            ("home", "bold"),
+            ("end", "more"),
+            (next, "paste"),
+            (next, "paste"),
+            (prev, "middle"),
+            ("up", "top"),
+            ("up", "home"),
+            ("down", "bold"),
+            ("escape", "home"),
+        ] {
+            cx.simulate_keystrokes(key);
+            expect(cx, &ribbon, id);
+        }
+        cx.simulate_keystrokes("ctrl-d ctrl-5 x escape");
+        cx.update(|w, a| {
+            let h = host.read(a);
+            assert!(h.before.is_focused(w));
+            assert!(h.clicks.borrow().is_empty());
+            assert_eq!(h.selections, 6);
+            assert!(
+                h.propagated
+                    .ends_with(&["d".into(), "5".into(), "x".into()])
+            );
+        });
+    }
+}
+
+#[test]
+fn traversal_crosses_two_mounts_and_repairs_only_the_focused_one() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 2));
+    let ribbons = cx.update(|_, a| host.read(a).ribbons.clone());
+    let order = ["home", "bold", "top", "middle", "bottom", "more", "paste"];
+    for r in &ribbons {
+        for id in order {
+            cx.simulate_keystrokes("tab");
+            expect(cx, r, id);
+        }
+    }
+    cx.simulate_keystrokes("tab");
+    cx.update(|w, a| assert!(host.read(a).after.is_focused(w)));
+    for r in ribbons.iter().rev() {
+        for id in order.into_iter().rev() {
+            cx.simulate_keystrokes("shift-tab");
+            expect(cx, r, id);
+        }
+    }
+    let first = &ribbons[0];
+    focus(cx, first, "middle");
+    let update = |cx: &mut VisualTestContext, index: usize, change| {
+        cx.update(|w, a| ribbons[index].update(a, |r, cx| r.apply([change], w, cx).unwrap()));
+    };
+    update(cx, 1, Update::Visible(target("home"), false));
+    expect(cx, first, "middle");
+    update(cx, 0, Update::Enabled(target("middle"), false));
+    expect(cx, first, "bottom");
+    cx.simulate_keystrokes("up");
+    expect(cx, first, "top");
+    update(cx, 0, Update::Visible(Target::Group("font".into()), false));
+    expect(cx, first, "paste");
+    update(cx, 0, Update::Visible(Target::Group("font".into()), true));
+    update(cx, 0, Update::Enabled(Target::Group("last".into()), false));
+    expect(cx, first, "more");
+    update(cx, 0, Update::Visible(target("home"), false));
+    expect(cx, first, "view");
+    update(cx, 0, Update::Visible(target("view"), false));
+    cx.update(|w, a| assert!(host.read(a).before.is_focused(w)));
+}
+
+#[test]
+fn bound_shortcut_interrupts_activation_and_unhandled_escape_reaches_host() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let ribbon = cx.update(|_, a| {
+        a.bind_keys([gpui::KeyBinding::new("ctrl-d", HostShortcut, None)]);
+        let ribbon = host.read(a).ribbons[0].clone();
+        ribbon.update(a, |r, _| r.options.fallback = None);
+        ribbon
+    });
+    focus(cx, &ribbon, "bold");
+    edge(cx, "space", true, false);
+    cx.simulate_keystrokes("ctrl-d");
+    edge(cx, "space", false, false);
+    cx.simulate_keystrokes("escape escape");
+    expect(cx, &ribbon, "home");
+    cx.update(|_, a| {
+        assert_eq!(host.read(a).propagated, ["shortcut", "escape"]);
+        assert!(host.read(a).clicks.borrow().is_empty());
+    });
+}
+
+#[test]
+fn key_edges_cancel_and_repeat_without_extra_clicks() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let (ribbon, clicks) =
+        cx.update(|_, a| (host.read(a).ribbons[0].clone(), host.read(a).clicks.clone()));
+    for key in ["space", "enter"] {
+        focus(cx, &ribbon, "bold");
+        edge(cx, key, true, false);
+        cx.simulate_keystrokes("escape");
+        expect(cx, &ribbon, "bold");
+        edge(cx, key, true, true);
+        edge(cx, key, false, false);
+        edge(cx, key, true, false);
+        cx.simulate_event(gpui::ModifiersChangedEvent {
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            capslock: Default::default(),
+        });
+        edge(cx, key, false, false);
+        edge(cx, key, true, false);
+        edge(cx, "a", false, false);
+        edge(cx, key, false, false);
+        edge(cx, key, true, false);
+        focus(cx, &ribbon, "paste");
+        focus(cx, &ribbon, "bold");
+        edge(cx, key, false, false);
+        edge(
+            cx,
+            if key == "space" {
+                "ctrl-space"
+            } else {
+                "ctrl-enter"
+            },
+            true,
+            false,
+        );
+        edge(cx, key, false, false);
+        assert!(clicks.borrow().is_empty());
+        for id in ["bold", "paste", "more", "view", "home"] {
+            focus(cx, &ribbon, id);
+            edge(cx, key, true, false);
+            edge(cx, key, true, true);
+            edge(cx, key, false, false);
+            edge(cx, key, false, false);
+        }
+        assert_eq!(&*clicks.borrow(), &["0/bold", "0/paste", "0/more"]);
+        clicks.borrow_mut().clear();
+    }
+    cx.update(|_, a| assert_eq!(host.read(a).selections, 4));
+}
+
+#[test]
+fn pointer_requires_matching_edges_and_cancels_on_capture_loss_signals() {
+    use MouseButton::{Left, Right};
+    for direction in [Direction::Ltr, Direction::Rtl] {
+        let mut app = TestAppContext::single();
+        let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+        let (ribbon, clicks) =
+            cx.update(|_, a| (host.read(a).ribbons[0].clone(), host.read(a).clicks.clone()));
+        cx.update(|_, a| ribbon.update(a, |r, cx| r.set_direction(direction, cx)));
+        cx.run_until_parked();
+        let (hit, other) = cx.update(|w, a| {
+            let r = ribbon.read(a);
+            let center = |rect: ribbonkit_themes::Rect| {
+                point(
+                    px(rect.left(direction, w.viewport_size().width.into()) + rect.width / 2.),
+                    px(rect.top + rect.height / 2.),
+                )
+            };
+            (
+                center(r.view.layout.groups[0].items[0].target),
+                center(r.view.layout.groups[1].items[0].target),
+            )
+        });
+        let outside = point(px(-30.), px(-20.));
+        let down =
+            |cx: &mut VisualTestContext| cx.simulate_mouse_down(hit, Left, Default::default());
+        let release =
+            |cx: &mut VisualTestContext| cx.simulate_mouse_up(hit, Left, Default::default());
+        down(cx);
+        cx.simulate_mouse_move(outside, Left, Default::default());
+        cx.simulate_mouse_move(hit, Left, Default::default());
+        release(cx);
+        assert_eq!(&*clicks.borrow(), &["0/bold"]);
+        down(cx);
+        cx.simulate_mouse_up(other, Left, Default::default());
+        assert_eq!(clicks.borrow().len(), 1, "neighbor");
+        down(cx);
+        cx.simulate_mouse_up(outside, Left, Default::default());
+        release(cx);
+        cx.simulate_mouse_down(hit, Right, Default::default());
+        cx.simulate_mouse_up(hit, Right, Default::default());
+        down(cx);
+        cx.simulate_mouse_up(hit, Right, Default::default());
+        release(cx);
+        assert_eq!(clicks.borrow().len(), 1, "outside and mismatched up");
+        down(cx);
+        cx.simulate_mouse_move(other, None, Default::default());
+        release(cx);
+        assert_eq!(clicks.borrow().len(), 1, "buttonless move");
+        down(cx);
+        cx.simulate_keystrokes("escape");
+        release(cx);
+        assert_eq!(clicks.borrow().len(), 1, "escape");
+        down(cx);
+        cx.update(|_, a| {
+            ribbon.update(a, |r, cx| {
+                assert!(r.cancel_press(cx));
+                assert!(!r.cancel_press(cx));
+            })
+        });
+        release(cx);
+        assert_eq!(clicks.borrow().len(), 1, "forwarded capture loss");
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        cx.update(|w, _| assert!(w.is_window_active()));
+        down(cx);
+        cx.deactivate_window();
+        cx.update(|w, a| {
+            assert!(!w.is_window_active());
+            assert!(ribbon.read(a).press.is_none());
+        });
+        release(cx);
+        assert_eq!(&*clicks.borrow(), &["0/bold"]);
+        cx.update(|_, a| assert!(ribbon.read(a).press.is_none()));
+    }
+}
+
+#[test]
+fn layout_and_replacement_keep_eligible_focus_and_repair_in_previous_order() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let ribbon = cx.update(|_, a| host.read(a).ribbons[0].clone());
+    focus(cx, &ribbon, "middle");
+    let handle = cx.update(|_, a| ribbon.read(a).handles[&target("middle")].clone());
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            let mut replacement = draft();
+            replacement.tabs[0].groups[0].items.swap(0, 2);
+            r.replace_definition(replacement.build().unwrap(), w, cx);
+            r.set_resources(crate::RibbonResources::new("id-ID"), w, cx);
+            r.set_direction(Direction::Rtl, cx);
+            r.set_theme(
+                ribbonkit_themes::Office2024 {
+                    density: ribbonkit_themes::Density::Touch,
+                    ..Default::default()
+                }
+                .resolve(),
+                w,
+                cx,
+            );
+        })
+    });
+    cx.simulate_scale_factor_change(1.25);
+    expect(cx, &ribbon, "middle");
+    cx.update(|w, a| {
+        assert!(handle.is_focused(w));
+        ribbon.update(a, |r, cx| {
+            // Old order is middle, top, bold, bottom. The new order starts
+            // with bold. Repair should still prefer top.
+            let mut replacement = draft();
+            replacement.tabs[0].groups[0].items.remove(2);
+            r.replace_definition(replacement.build().unwrap(), w, cx);
+        });
+    });
+    expect(cx, &ribbon, "top");
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            let mut replacement = draft();
+            let home = replacement.tabs.remove(0);
+            replacement.tabs.last_mut().unwrap().groups = home.groups;
+            r.replace_definition(replacement.build().unwrap(), w, cx);
+        })
+    });
+    expect(cx, &ribbon, "view");
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            r.options.fallback = None;
+            r.apply([Update::Enabled(target("view"), false)], w, cx)
+                .unwrap();
+            assert!(w.focused(cx).is_none());
+        })
+    });
+}
+
+#[test]
+fn stale_routes_and_rapid_pointer_edges_do_not_cross_generations() {
+    use gpui::{InputEvent, MouseDownEvent, MouseUpEvent};
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let (ribbon, clicks) =
+        cx.update(|_, a| (host.read(a).ribbons[0].clone(), host.read(a).clicks.clone()));
+    let position = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let rect = ribbon.read(a).view.layout.groups[0].items[0].target;
+        point(
+            px(rect.start + rect.width / 2.),
+            px(rect.top + rect.height / 2.),
+        )
+    });
+    let button = MouseButton::Left;
+    let modifiers = Default::default();
+    let down = || {
+        MouseDownEvent {
+            position,
+            button,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input()
+    };
+    let up = || {
+        MouseUpEvent {
+            position,
+            button,
+            modifiers,
+            click_count: 1,
+        }
+        .to_platform_input()
+    };
+    cx.update(|w, a| {
+        w.dispatch_event(down(), a);
+        w.dispatch_event(up(), a);
+        w.dispatch_event(down(), a);
+    });
+    assert_eq!(&*clicks.borrow(), &["0/bold"]);
+    cx.update(|w, a| {
+        w.dispatch_event(up(), a);
+    });
+    assert_eq!(&*clicks.borrow(), &["0/bold", "0/bold"]);
+    clicks.borrow_mut().clear();
+    for change in 0..5 {
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            w.dispatch_event(down(), a);
+            ribbon.update(a, |r, cx| {
+                assert!(r.press.is_some());
+                match change {
+                    0 | 1 => {
+                        for value in [false, true] {
+                            let update = if change == 0 {
+                                Update::Enabled(target("bold"), value)
+                            } else {
+                                Update::Visible(target("bold"), value)
+                            };
+                            r.apply([update], w, cx).unwrap();
+                        }
+                    }
+                    2 => {
+                        r.set_suspended(true, w, cx);
+                        r.set_suspended(false, w, cx);
+                    }
+                    3 => {
+                        r.select_tab("view".into(), w, cx).unwrap();
+                        r.select_tab("home".into(), w, cx).unwrap();
+                    }
+                    _ => {
+                        let mut replacement = draft();
+                        replacement.tabs[0].groups[0].items[0].command = "edit".into();
+                        r.replace_definition(replacement.build().unwrap(), w, cx);
+                    }
+                }
+            });
+            w.dispatch_event(up(), a);
+        });
+        assert!(clicks.borrow().is_empty());
+    }
+}

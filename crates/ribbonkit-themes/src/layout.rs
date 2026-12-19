@@ -300,9 +300,13 @@ impl Metrics {
             }
         }
         let mut block = Size::default();
+        let mut stack_height: f32 = 0.;
         for column in button_columns(group.layout, limit, &buttons) {
             block.width += column.size.width;
             block.height = block.height.max(column.size.height);
+            if buttons[column.items.start].item.size != ControlSize::Large {
+                stack_height = stack_height.max(column.size.height);
+            }
         }
         // Apply the same floor across column counts so hiding one of two
         // Small commands cannot make the group wider. Leave the block centered.
@@ -322,7 +326,8 @@ impl Metrics {
             launcher,
             buttons,
             limit,
-            block,
+            block_width: block.width,
+            stack_height,
             band,
             width,
             advance,
@@ -340,11 +345,8 @@ impl Metrics {
         let b = self.button;
         let large = item.size == ControlSize::Large;
         let has_icon = host.has_icon(item);
-        let icon = if has_icon {
-            self.icon_size(item.size)
-        } else {
-            0.
-        };
+        let icon_size = self.icon_size(item.size);
+        let icon = if has_icon { icon_size } else { 0. };
         let icon_only = has_icon && item.size == ControlSize::Small;
         let padding = match item.size {
             ControlSize::Large => b.large_padding,
@@ -391,7 +393,9 @@ impl Metrics {
             } else {
                 0.
             };
-            Size::new(icon + gap + label.width + end, icon.max(label.height))
+            // A text-only Medium shares the same row pitch as one with an icon.
+            // Reserve only the height, never an empty horizontal icon slot.
+            Size::new(icon + gap + label.width + end, icon_size.max(label.height))
         };
         let mut target = self.button_size(item.size, content.padded(padding).padded(chrome));
         target.height = target.height.min(max_height);
@@ -411,7 +415,8 @@ struct MeasuredGroup<'a> {
     launcher: Option<&'a PlacementId>,
     buttons: Vec<MeasuredButton<'a>>,
     limit: Option<f32>,
-    block: Size,
+    block_width: f32,
+    stack_height: f32,
     band: Size,
     width: f32,
     advance: f32,
@@ -480,19 +485,19 @@ impl MeasuredGroup<'_> {
         .inset(m.separator_margin);
 
         let mut items = Vec::with_capacity(self.buttons.len());
-        let mut x = bounds.start + (bounds.width - self.block.width) / 2.;
+        let mut x = bounds.start + (bounds.width - self.block_width) / 2.;
         let available = bounds.height - band_height;
         for (index, column) in
             button_columns(self.group.layout, self.limit, &self.buttons).enumerate()
         {
-            // Align short trailing stacks with the first row. Standalone
-            // controls in Row and Large columns center independently.
+            // Center stacks independently of neighboring Large controls.
+            // Short trailing stacks still start at the first stacked row.
             let first = &self.buttons[column.items.start];
             let height =
                 if self.group.layout == GroupLayout::Row || first.item.size == ControlSize::Large {
                     column.size.height
                 } else {
-                    self.block.height
+                    self.stack_height
                 };
             let mut y = bounds.top + (available - height).max(0.) / 2.;
             for button in &self.buttons[column.items] {

@@ -284,6 +284,42 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
     };
     // Sample the inset between the fixed card border and the scrollable row.
     assert_eq!(at(220, 236), body);
+    if !dark {
+        // The shadow crosses the strip seam and fades below the card.
+        // Sample away from the selected marker and the preview frame.
+        let (top, bottom) = if touch { (189, 357) } else { (177, 287) };
+        let above = at(550, top - 4)[1];
+        let below = at(550, bottom)[1];
+        assert!(
+            below < above && above < at(550, top - 12)[1],
+            "card shadow in {name} at {scale}%"
+        );
+        assert!(
+            below < at(550, bottom + 4)[1],
+            "shadow falloff in {name} at {scale}%"
+        );
+    }
+    // Compare visible ink instead of the centers of the layout rectangles.
+    let (caption_x, launcher_x, band_y) = match (dark, touch) {
+        (false, false) => (263, 288, 272),
+        (false, true) => (288, 325, 342),
+        (true, false) => (692, 667, 272),
+        (true, true) => (667, 630, 342),
+    };
+    let ink_center_twice = |x: u32, half_width: u32| {
+        let mut rows = ((band_y - 7) * scale / 100..=(band_y + 7) * scale / 100).filter(|&y| {
+            ((x - half_width) * scale / 100..=(x + half_width) * scale / 100).any(|x| {
+                let green = scene.get_pixel(x, y)[1];
+                if dark { green > 85 } else { green < 190 }
+            })
+        });
+        rows.next().expect("missing caption or launcher")
+            + rows.next_back().expect("incomplete caption or launcher")
+    };
+    assert!(
+        ink_center_twice(caption_x, 11).abs_diff(ink_center_twice(launcher_x, 5)) <= 2,
+        "launcher more than one device pixel off center in {name} at {scale}%"
+    );
     let icons = match (dark, touch) {
         (true, true) => [(667, 246), (571, 263), (531, 263), (423, 246)],
         (false, false) => [(263, 208), (325, 222), (352, 222), (456, 208)],

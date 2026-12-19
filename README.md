@@ -16,7 +16,7 @@ Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text 
 
 ## Mount the GPUI preview
 
-The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See the [M2-C implementation notes](docs/m2.md#m2-c-visual-composition) for current limits.
+The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See [M2-D input and focus](docs/m2.md#m2-d-input-and-focus) for host shortcuts and capture limitations.
 
 ## Resolve Office 2024 appearance
 
@@ -77,7 +77,9 @@ Run the helper once in each new PowerShell session from the repository root. In 
 
 Look for **Ribbon preview**. Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
 
-Choose **Narrow** to constrain the preview to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. Full directional navigation comes in M2-D. Adaptive reductions and overflow belong to M3.
+Choose **Narrow** to constrain the preview to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. Adaptive reductions and overflow belong to M3.
+
+Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
 On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
 
@@ -86,6 +88,7 @@ Choose **Hide Home** to force selection to View. **Show Home** restores the tab,
 ## Verify
 
 ```powershell
+.\scripts\Use-Workspace.ps1
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace

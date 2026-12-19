@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 
 mod accessibility;
+mod focus;
 mod input;
+#[cfg(test)]
+mod interaction_tests;
 mod presentation;
 mod resources;
 mod ribbon;

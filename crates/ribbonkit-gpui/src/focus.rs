@@ -1,0 +1,270 @@
+//! Navigation uses logical positions from the measured layout. The source order
+//! remains the tab order even when the physical x axis is reversed.
+use crate::Ribbon;
+use gpui::{App, Context, Window};
+use ribbonkit_core::{TabId, Target};
+use ribbonkit_themes::{Direction, Rect, layout::RibbonLayout};
+
+#[derive(Clone, Copy)]
+enum Move {
+    Previous,
+    Next,
+    First,
+    Last,
+    Up,
+    Down,
+}
+
+impl Move {
+    fn from_key(key: &str, direction: Direction) -> Option<Self> {
+        Some(match key {
+            "left" | "right" if (key == "right") == (direction == Direction::Ltr) => Self::Next,
+            "left" | "right" => Self::Previous,
+            "home" => Self::First,
+            "end" => Self::Last,
+            "up" => Self::Up,
+            "down" => Self::Down,
+            _ => return None,
+        })
+    }
+}
+
+struct Stop {
+    key: Target,
+    group: usize,
+    column: usize,
+    bounds: Rect,
+    launcher: bool,
+}
+
+impl Stop {
+    fn column_key(&self) -> (usize, usize) {
+        (self.group, self.column)
+    }
+
+    fn vertical_rank(&self, other: &Self) -> (bool, f32) {
+        let a = self.bounds;
+        let b = other.bounds;
+        let overlap = a.top < b.top + b.height && b.top < a.top + a.height;
+        (
+            !overlap,
+            (a.top + a.height / 2. - b.top - b.height / 2.).abs(),
+        )
+    }
+}
+
+fn stops(layout: &RibbonLayout) -> impl DoubleEndedIterator<Item = Stop> + '_ {
+    layout.groups.iter().enumerate().flat_map(|(group, g)| {
+        g.items
+            .iter()
+            .map(move |item| Stop {
+                key: Target::Placement(item.id.clone()),
+                group,
+                column: item.column,
+                bounds: item.target,
+                launcher: false,
+            })
+            .chain(g.launcher.iter().map(move |item| Stop {
+                key: Target::Placement(item.id.clone()),
+                group,
+                column: g.items.last().map_or(0, |i| i.column),
+                bounds: item.target,
+                launcher: true,
+            }))
+    })
+}
+
+fn body_neighbor(
+    layout: &RibbonLayout,
+    current: &Target,
+    movement: Move,
+    eligible: impl Fn(&Target) -> bool,
+) -> Option<Target> {
+    let from = stops(layout).find(|s| &s.key == current)?;
+    let available = || stops(layout).filter(|s| eligible(&s.key));
+    let in_group = || available().filter(|s| s.group == from.group);
+    let neighbor = match movement {
+        Move::First => in_group().next(),
+        Move::Last => in_group().next_back(),
+        Move::Up if from.launcher => {
+            let center = |r: Rect| r.start + r.width / 2.;
+            // Find the bottom eligible item of each column, then the one
+            // horizontally closest to the launcher.
+            let mut last = None;
+            in_group()
+                .rev()
+                .filter(|s| !s.launcher && last.replace(s.column) != Some(s.column))
+                .min_by(|a, b| {
+                    let distance = |s: &Stop| (center(s.bounds) - center(from.bounds)).abs();
+                    distance(a).total_cmp(&distance(b))
+                })
+        }
+        Move::Up => in_group()
+            .rev()
+            .find(|s| !s.launcher && s.column == from.column && s.bounds.top < from.bounds.top),
+        Move::Down if from.launcher => None,
+        Move::Down => in_group()
+            .find(|s| s.launcher || (s.column == from.column && s.bounds.top > from.bounds.top)),
+        Move::Previous | Move::Next => {
+            let forward = matches!(movement, Move::Next);
+            let mut best: Option<Stop> = None;
+            for candidate in available() {
+                let column = candidate.column_key();
+                if (forward && column <= from.column_key())
+                    || (!forward && column >= from.column_key())
+                {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|old| {
+                    if column != old.column_key() {
+                        return (column < old.column_key()) == forward;
+                    }
+                    from.vertical_rank(&candidate) < from.vertical_rank(old)
+                }) {
+                    best = Some(candidate);
+                }
+            }
+            best
+        }
+    };
+    neighbor.map(|s| s.key)
+}
+
+impl Ribbon {
+    fn header_neighbor(&self, id: &TabId, movement: Move) -> Option<Target> {
+        let headers = &self.view.layout.headers;
+        let index = headers.iter().position(|h| &h.id == id)?;
+        let len = headers.len();
+        (0..len).find_map(|i| {
+            let next = match movement {
+                Move::First => i,
+                Move::Last => len - 1 - i,
+                Move::Next => (index + i + 1) % len,
+                Move::Previous => (index + len - 1 - i) % len,
+                _ => return None,
+            };
+            let key = Target::Tab(headers[next].id.clone());
+            self.handles.contains_key(&key).then_some(key)
+        })
+    }
+
+    pub(super) fn navigate(
+        &mut self,
+        current: &Target,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key == "escape" {
+            if self.cancel_press(cx) {
+                return true;
+            }
+            if matches!(current, Target::Placement(_)) {
+                return self.focus_entry(window, cx);
+            }
+            if let Some(host) = &self.options.fallback {
+                window.focus(host, cx);
+                return true;
+            }
+            return false;
+        }
+        let Some(movement) = Move::from_key(key, self.options.direction) else {
+            return false;
+        };
+        let next = match current {
+            Target::Tab(_) if matches!(movement, Move::Down) => self
+                .view
+                .order
+                .iter()
+                .find(|target| {
+                    matches!(target, Target::Placement(_)) && self.handles.contains_key(target)
+                })
+                .cloned(),
+            Target::Tab(_) if matches!(movement, Move::Up) => None,
+            Target::Tab(id) => self.header_neighbor(id, movement),
+            Target::Placement(_) => body_neighbor(&self.view.layout, current, movement, |t| {
+                self.handles.contains_key(t)
+            })
+            .or_else(|| {
+                if matches!(movement, Move::Up) {
+                    self.entry.clone()
+                } else {
+                    None
+                }
+            }),
+            _ => None,
+        };
+        let Some(next) = next else { return false };
+        if matches!(current, Target::Tab(_))
+            && let Target::Tab(id) = &next
+            && self.select_tab(id.clone(), window, cx).is_err()
+        {
+            return false;
+        }
+        window.focus(&self.handles[&next], cx);
+        true
+    }
+
+    pub(super) fn reconcile_focus(
+        &mut self,
+        previous: Option<&crate::presentation::Presentation>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.invalidate_input();
+        let mut old = std::mem::take(&mut self.handles);
+        let previous = previous.unwrap_or(&self.view);
+        let changed_tab = previous.panel != self.view.panel;
+        // A replacement can move the same placement ID to a different tab.
+        let lost_panel_focus = changed_tab
+            && old
+                .iter()
+                .any(|(t, handle)| matches!(t, Target::Placement(_)) && handle.is_focused(window));
+        self.entry = None;
+        for target in &self.view.order {
+            let enabled = match target {
+                Target::Placement(id) => self.session.placement_state(id),
+                _ => self.session.state(target),
+            }
+            .is_ok_and(|s| s.visible && s.enabled);
+            if !enabled {
+                continue;
+            }
+            if let Target::Tab(id) = target
+                && (self.entry.is_none() || self.session.selected_tab() == Some(id))
+            {
+                self.entry = Some(target.clone());
+            }
+            let handle = old.remove(target).unwrap_or_else(|| cx.focus_handle());
+            let stop = matches!(target, Target::Placement(_));
+            self.handles.insert(target.clone(), handle.tab_stop(stop));
+        }
+        if let Some(target) = &self.entry {
+            let handle = self.handles.get_mut(target).unwrap();
+            *handle = handle.clone().tab_stop(true);
+        }
+        // A still-eligible target kept its handle. Only repair a disappearing
+        // handle that actually owned focus in this window.
+        if lost_panel_focus {
+            if !self.focus_entry(window, cx) {
+                self.exit(window, cx);
+            }
+            return;
+        }
+        let Some((lost, _)) = old.iter().find(|(_, handle)| handle.is_focused(window)) else {
+            return;
+        };
+        if matches!(lost, Target::Placement(_))
+            && let Some(index) = previous.order.iter().position(|t| t == lost)
+            && let Some(handle) = previous.order[index + 1..]
+                .iter()
+                .chain(previous.order[..index].iter().rev())
+                .filter(|t| matches!(t, Target::Placement(_)))
+                .find_map(|t| self.handles.get(t))
+        {
+            window.focus(handle, cx);
+        } else if !self.focus_entry(window, cx) {
+            self.exit(window, cx);
+        }
+    }
+}

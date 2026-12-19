@@ -15,6 +15,19 @@ using System;
 using System.Runtime.InteropServices;
 public static class RibbonKitTestWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct GuiThreadInfo {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+    public static bool HasCapture(IntPtr hwnd) {
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        var thread = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+        if (thread == 0 || !GetGUIThreadInfo(thread, ref info)) throw new InvalidOperationException("Cannot read showcase capture state");
+        return info.Capture == hwnd;
+    }
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref Point p);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -89,13 +102,17 @@ function Send-ShowcaseKey([int]$VirtualKey) {
     Start-Sleep -Milliseconds 200
 }
 
-function Send-FoundationClick([string]$Id, [double]$HorizontalFraction = 0.5) {
+function Get-FoundationPoint([string]$Id, [double]$HorizontalFraction = 0.5) {
     $bounds = (Find-FoundationNode $Id).Current.BoundingRectangle
     $point = [RibbonKitTestWindow+Point]::new()
     $point.X = [int]($bounds.Left + $bounds.Width * $HorizontalFraction)
     $point.Y = [int]($bounds.Top + $bounds.Height / 2)
     if (![RibbonKitTestWindow]::ScreenToClient($hwnd, [ref]$point)) { throw 'Cannot locate button' }
-    $xy = $point.X + ($point.Y -shl 16)
+    return $point.X + ($point.Y -shl 16)
+}
+
+function Send-FoundationClick([string]$Id, [double]$HorizontalFraction = 0.5) {
+    $xy = Get-FoundationPoint $Id $HorizontalFraction
     Send-ShowcaseMessage 0x200 0 $xy # move
     Start-Sleep -Milliseconds 150
     Send-ShowcaseMessage 0x201 1 $xy # left down
@@ -185,6 +202,82 @@ function Assert-PreviewViewport {
     Write-Output 'RTL clipping, focus reveal, pointer hit, scroll reset and launcher padding verified'
 }
 
+function Assert-PreviewInput {
+    # The preceding viewport check leaves RTL and Touch enabled.
+    Invoke-FoundationControl narrow
+    (Find-FoundationNode tab.home).SetFocus()
+    Start-Sleep -Milliseconds 150
+    Send-ShowcaseKey 37 # Left in RTL selects View
+    Assert-PreviewSelection tab.view
+    Send-ShowcaseKey 36 # Home
+    Assert-PreviewSelection tab.home
+    Send-ShowcaseKey 40 # Down into Bold
+    Send-ShowcaseKey 40 # Down to launcher
+    Send-ShowcaseKey 13
+    Assert-FoundationState 11 font.launcher $false
+    Send-ShowcaseKey 27 # Escape back to strip
+    Send-ShowcaseKey 35 # End
+    Assert-PreviewSelection tab.view
+    Send-ShowcaseKey 37 # Wrap to Home
+    Assert-PreviewSelection tab.home
+    Invoke-FoundationControl direction
+    Invoke-FoundationControl density
+    (Find-FoundationNode tab.home).SetFocus()
+    Start-Sleep -Milliseconds 150
+    Send-ShowcaseKey 39
+    Assert-PreviewSelection tab.view
+    Send-ShowcaseKey 37
+    Send-ShowcaseKey 40
+    Send-ShowcaseKey 39 # Large Bold to Small Bold
+    Send-ShowcaseKey 39 # Paste
+    Send-ShowcaseKey 39 # Format painter
+    Send-ShowcaseKey 39 # Middle row, Copy
+    Send-ShowcaseKey 13
+    Assert-FoundationState 12 clipboard.copy $false
+    Send-ShowcaseKey 40 # Paste in Clipboard
+    Send-ShowcaseMessage 0x100 32 1
+    Send-ShowcaseMessage 0x100 32 0x40000001 # held
+    Send-ShowcaseMessage 0x101 32 (-1073741823)
+    Assert-FoundationState 13 clipboard.paste $false
+    Send-ShowcaseMessage 0x100 32 1
+    Send-ShowcaseKey 27 # cancel Space
+    Send-ShowcaseMessage 0x101 32 (-1073741823)
+    Assert-FoundationState 13 clipboard.paste $false
+
+    $bold = Get-FoundationPoint bold.primary
+    $paste = Get-FoundationPoint paste.favorite
+    $outside = -65538 # (-2,-2) in client coordinates
+    foreach ($mode in 'neighbor','outside','mismatch','cancel','return') {
+        Send-ShowcaseMessage 0x200 0 $bold
+        Send-ShowcaseMessage 0x201 1 $bold
+        Start-Sleep -Milliseconds 100
+        switch ($mode) {
+            'neighbor' { Send-ShowcaseMessage 0x202 0 $paste }
+            'outside' { Send-ShowcaseMessage 0x202 0 $outside }
+            'mismatch' { Send-ShowcaseMessage 0x205 0 $bold }
+            'cancel' {
+                Wait-FoundationState 'capture on primary down' {
+                    [RibbonKitTestWindow]::HasCapture($hwnd)
+                }
+                Send-ShowcaseMessage 0x1F 0 0 # WM_CANCELMODE
+                Wait-FoundationState 'native release before reentry' {
+                    ![RibbonKitTestWindow]::HasCapture($hwnd)
+                }
+                Write-Output 'Native capture acquired and released before buttonless reentry'
+                Send-ShowcaseMessage 0x200 0 $paste # reenter without a button
+            }
+            'return' {
+                Send-ShowcaseMessage 0x200 1 $outside
+                Send-ShowcaseMessage 0x200 1 $bold
+            }
+        }
+        Send-ShowcaseMessage 0x202 0 $bold
+        if ($mode -eq 'return') { Assert-FoundationState 14 bold.primary $true }
+        else { Assert-FoundationState 13 clipboard.paste $false }
+    }
+    Write-Output 'Header navigation, columns, launcher, Escape, held Space and drag cancellation verified'
+}
+
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
 $info = [Diagnostics.ProcessStartInfo]::new($exe)
 if ($M2Preview) { $info.Arguments = '--m2-preview' }
@@ -252,15 +345,25 @@ try {
     if ($M2Preview) {
         (Find-FoundationNode paste.favorite).SetFocus()
         Start-Sleep -Milliseconds 200
-        # The provider can only expose HasKeyboardFocus while its HWND is active.
-        Wait-FoundationState 'keyboard focus on Paste while foreground' {
-            (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus -or
-                [RibbonKitTestWindow]::GetForegroundWindow() -ne $hwnd
+        # Sample the HWND separately. AccessKit can still report a focused
+        # descendant while the window is transitioning to the background.
+        try {
+            Wait-FoundationState 'keyboard focus on Paste while foreground' {
+                (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus -or
+                    [RibbonKitTestWindow]::GetForegroundWindow() -ne $hwnd
+            }
+        } catch {
+            $focused = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+            $node = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focused)
+            $id = if ($node) { $node.Current.AutomationId } else { '<none>' }
+            throw "$($_.Exception.Message) Focused showcase descendant: $id"
         }
-        if ((Find-FoundationNode paste.favorite).Current.HasKeyboardFocus) {
+        if ([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd -and
+            (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus) {
             Write-Output 'Foreground UIA keyboard focus verified'
         } else {
-            Write-Output 'Background window, checking focus by key delivery only'
+            Write-Output 'Background or transitioning window, checking focus by key delivery only'
         }
         # A later UIA pattern call can focus its own target. Check SetFocus first.
         Send-ShowcaseKey 13
@@ -279,6 +382,7 @@ try {
         Assert-PreviewSelection tab.home
         Assert-FoundationState 8 view.launcher $false
         Assert-PreviewViewport
+        Assert-PreviewInput
     } else {
         Assert-FoundationState 7 bold.favorite $false
     }

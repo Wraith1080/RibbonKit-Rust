@@ -143,6 +143,25 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 
 Each observation recorded zero projection rebuilds, intrinsic requests, misses and viewport prepaints. The expanded Home preview retained 15 measurement entries and 13 focus handles at the end of each run. The two snapshots count work in the mounted RibbonKit view independently of showcase root renders. The memory columns are process samples, including GPUI and the host. Three short idle observations cannot establish long-term retention, active resize cost or GPU utilization. The matched M0/M1 results remain the active baseline until [M2-G](m2.md#integrated-gpu-acceptance).
 
+## M2-D preview idle check
+
+On 19 December 2026 the M2-D worktree based on `be5da3b` ran on the ThinkPad P14s Gen 6 on AC at 125% before the row, launcher and shadow adjustments. All three ordinary release processes reported Intel(R) Graphics, driver 32.0.101.8804 and `gpu_software=false`. The executable's SHA-256 was `8A0796A00AA1A93A4D74A6612FE0C98809721F8A29BEE80D1C58AFBB92E8BCB7`.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -Workload foundation -ExpectedAdapter 'Intel(R) Graphics' -M2Preview -RunName m2d-preview-01 -Repeat 3
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+```
+
+| Trial | Observation (s) | Root renders | Ribbon renders | Sample time (s) | Process CPU | Working set (MiB) | Private (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.009 | 0 | 0 | 5.023 | 0.058% | 100.0 | 68.2 |
+| 2 | 6.002 | 0 | 0 | 5.032 | 0.039% | 108.2 | 76.4 |
+| 3 | 6.009 | 0 | 0 | 5.006 | 0.098% | 99.8 | 68.0 |
+
+All three recorded zero projection rebuilds, intrinsic requests, misses and viewport arrangements. Each retained 15 measurement entries and 13 focus handles. Trial 2 kept its starting working set and private memory through the process sample. The other two dropped by roughly 8 MiB. These short, independent runs do not establish long-term retention or the cost of repeated interaction. Matched active and resize comparisons remain scheduled for [M2-G](m2.md#integrated-gpu-acceptance).
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

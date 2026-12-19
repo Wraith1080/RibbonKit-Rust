@@ -340,6 +340,7 @@ impl Render for Showcase {
             .track_focus(&self.root)
             .on_action(cx.listener(|this, _: &Next, window, cx| this.tab(false, window, cx)))
             .on_action(cx.listener(|this, _: &Previous, window, cx| this.tab(true, window, cx)))
+            .when(self.popup, |root| root.key_context("ShowcasePopup"))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close_popup(window, cx)))
             .on_action(cx.listener(|this, _: &Replay, window, cx| this.replay(window, cx)))
             .on_action(cx.listener(|this, _: &Theme, w, cx| this.theme(w, cx)))
@@ -395,7 +396,7 @@ fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", Next, None),
         KeyBinding::new("shift-tab", Previous, None),
-        KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("escape", Dismiss, Some("ShowcasePopup")),
         KeyBinding::new("ctrl-r", Replay, None),
         KeyBinding::new("ctrl-d", Theme, None),
         KeyBinding::new("ctrl-1", ShowMotion, None),

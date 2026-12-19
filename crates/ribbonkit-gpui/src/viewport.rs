@@ -55,6 +55,7 @@ impl HeaderAnchor {
 
 #[derive(Default)]
 struct State {
+    bounds: Bounds<Pixels>,
     offset: f32,
     width: f32,
     limit: f32,
@@ -127,6 +128,7 @@ impl Scroll {
         let start = frame.start - parent.start;
         let end = (parent.width - start - frame.width).max(0.);
         let scroll = self.clone();
+        let strip = Rc::ptr_eq(&self.0, &ribbon.strip.0);
         div()
             .absolute()
             .left(px(if rtl { end } else { start }))
@@ -156,6 +158,12 @@ impl Scroll {
                 }),
             )
             .child(Viewport {
+                pointer_watch: strip.then(|| cx.weak_entity()),
+                armed: ribbon
+                    .press
+                    .as_ref()
+                    .filter(|p| matches!(p.target, Target::Tab(_)) == strip)
+                    .map(Rc::downgrade),
                 child: content.relative().size_full().into_any_element(),
                 scroll: self.clone(),
                 extent: frame.width,
@@ -170,6 +178,8 @@ impl Scroll {
 }
 
 struct Viewport {
+    armed: Option<std::rc::Weak<crate::input::Armed>>,
+    pointer_watch: Option<gpui::WeakEntity<Ribbon>>,
     child: AnyElement,
     scroll: Scroll,
     extent: f32,
@@ -210,6 +220,10 @@ impl Element for Viewport {
     ) {
         let offset = {
             let mut state = self.scroll.0.borrow_mut();
+            // Wheel movement already cancels the press. Focus reveal of a
+            // partially visible target can pan within the same viewport.
+            let previous = (state.bounds, state.clip);
+            state.bounds = bounds;
             state.arrange(bounds.size.width.into(), self.extent, self.reveal.clone());
             if self.count {
                 state.arrangements += 1;
@@ -224,6 +238,11 @@ impl Element for Viewport {
                 y0: device(clip.top()),
                 y1: device(clip.bottom()),
             };
+            if previous != (bounds, state.clip)
+                && let Some(press) = self.armed.take()
+            {
+                crate::input::Armed::cancel_after_dispatch(press, cx);
+            }
             if self.rtl {
                 state.offset
             } else {
@@ -245,6 +264,9 @@ impl Element for Viewport {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(ribbon) = self.pointer_watch.take() {
+            crate::input::watch_pointer(ribbon, window);
+        }
         self.child.paint(window, cx);
     }
 }
