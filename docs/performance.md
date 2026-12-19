@@ -204,6 +204,115 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 
 Trial 2 recorded a pointer and window activation change at 2,853 ms, one root and ribbon render and two viewport arrangements. The trace cannot identify which change caused the render. The other three samples recorded zero renders and zero arrangements. All four retained 15 measurement entries and 13 focus handles with zero new projections, intrinsic requests or misses. Trial 1 retained its starting working set and private memory. The other processes released about 8–10 MiB by the sample. These short idle observations do not measure active input, resize or long-term memory retention. Those checks remain in [M2-G](m2.md#integrated-gpu-acceptance).
 
+## M2-G measurements
+
+The tests use the normal Windows release executable built from the M2-G changes on `b23c9e2`. The [workload definitions](m2.md#integrated-gpu-acceptance) set the review thresholds before these trials. M1 is the unmodified binary preserved before M2-A. M0 historical results are available in the [previous comparison](#same-session-comparison).
+
+| Build | SHA-256 |
+| --- | --- |
+| M1 | `C66E02272FB0516E2E65D41E3D75988814FCD6F7420CE1D228C35711046CAB79` |
+| M2-G | `28D1BBD2D038268CC6F5B85F65AE09FF277E4FB439206FFEEB1B07531E2D6B2A` |
+
+### Matched original workloads
+
+On 19 December 2026 the ThinkPad P14s Gen 6 ran on AC, Windows 11 build 26300 with 125% scaling. The primary display reported 1920 × 1200 at 60 Hz. Rust 1.100.1 x64 MSVC, GPUI 0.3.0. All 18 launches reported Intel(R) Graphics, driver 32.0.101.8804 and `gpu_software=false`. The three passes used M1/M2, M2/M1, M1/M2 with motion, scroll and resize in separate processes for each build. The M2 runs here supply the active original workloads for the review. Idle runs used separate fresh processes with tracing enabled. No concurrent builds, captures or UI tests were scheduled during the measurements.
+
+Values are medians of three independent runs, except the maximum which is the longest interval observed. Percentiles use each run's root render callbacks. CPU is process usage normalized over logical processors. Memory is sampled at approximately five seconds. Callback timing cannot establish presentation rate, GPU use or physical input latency.
+
+| Workload | Build | First ms | CPU % | Working MiB | Private MiB | Renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Motion | M1 | 157.93 | 0.428 | 101.4 | 70.1 | 359 | 16.65 | 17.75 | 18.66 | 46.84 |
+| Motion | M2 | 157.82 | 0.488 | 100.9 | 69.5 | 359 | 16.69 | 17.69 | 18.43 | 50.58 |
+| Scroll | M1 | 175.40 | 0.604 | 103.5 | 71.8 | 358 | 16.66 | 17.54 | 19.57 | 42.26 |
+| Scroll | M2 | 177.68 | 0.722 | 103.4 | 71.6 | 361 | 16.69 | 17.65 | 18.42 | 20.51 |
+| Resize | M1 | 165.19 | 2.422 | 110.9 | 79.6 | 812 | 7.12 | 10.52 | 16.78 | 51.87 |
+| Resize | M2 | 162.27 | 2.572 | 111.3 | 79.6 | 813 | 7.08 | 10.74 | 16.89 | 52.37 |
+
+P95 changed by **−0.06 ms, +0.11 ms and +0.22 ms** respectively. No median crossed the review threshold of the larger of 1 ms and 10%. M1 itself ran faster than during the M0/M1 comparison. Compare within this session. Resize P95 by pass was 9.86, 10.52, 13.92 ms for M1 and 11.03, 10.74, 10.46 ms for M2. Each CPU median increased slightly, by 0.060 to 0.150 percentage points. The direction reversed in at least one pair for every workload. Keep tracking CPU before drawing conclusions from three trials.
+
+The third pass contained all the original-workload gaps above 50 ms. M2 recorded motion interval 104 at 50.58 ms and resize interval 36 at 52.37 ms. M1 reported a 51.87 ms resize maximum. The old binary reports only the maximum, so the number of such M1 gaps is unknown. No workload repeated the threshold breach in two passes. M1 motion P99 reached 33.74 ms in pass 3. The cause of the long intervals remains unknown.
+
+After five seconds of resize recovery median working set and private memory were 109.5/78.5 MiB for M1 and 110.1/78.7 MiB for M2. M2 private memory ended 0.9, 1.1 and 0.7 MiB above each process's starting sample, within the 10 MiB review threshold.
+
+### First active ribbon baseline
+
+Three fresh M2 processes per workload, on the same Intel adapter, driver, AC power and scale. The active trials used ordinary builds with per-mount diagnostics enabled and idle tracing off. The idle trials enabled the separate change trace. Timing and memory use the same aggregation as above.
+
+| Workload | First ms | CPU % | Working MiB | Private MiB | Root renders | Ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 163.17 | 0.039 | 99.6 | 68.2 | 0 | Unmounted | — | — | — | — |
+| Foundations idle | 166.10 | 0.039 | 99.9 | 68.0 | 0 | 0 | — | — | — | — |
+| Ribbon | 176.88 | 0.526 | 101.7 | 69.7 | 359 | 359 | 16.68 | 17.74 | 18.35 | 51.79 |
+| Ribbon resize | 166.40 | 2.650 | 108.2 | 76.1 | 808 | 808 | 7.05 | 10.26 | 16.90 | 45.00 |
+
+Every idle trial had zero root renders. All three idle ribbons had zero renders, projections, text requests, arrangements and entity notifications. The active P95 values were below the 25 ms review level. The only active gap over 50 ms was ribbon interval 211 in trial 2 at 51.79 ms. The longest handler in that trial took 0.288 ms and the longest measured transition to render entry took 0.528 ms. These measurements do not explain the callback gap. Keep tracking isolated long intervals. No presentation timestamps were captured.
+
+| Ribbon trial | Complete cycles + steps | Transitions | Clicks / executions | Selection events | Final tab | Entity notifications | Projections | Text requests / misses | Arrangements |
+| --- | --- | ---: | --- | ---: | --- | ---: | ---: | --- | ---: |
+| 1 | 44 + 7 | 359 | 180 / 180 | 89 | View | 179 | 89 | 795 / 1 | 718 |
+| 2 | 45 + 0 | 360 | 180 / 180 | 90 | Home | 180 | 90 | 810 / 1 | 720 |
+| 3 | 44 + 6 | 358 | 180 / 180 | 88 | Home | 178 | 88 | 792 / 1 | 716 |
+
+All three ended with Bold unchecked. Each transition had a recorded ribbon render. Each fresh process missed once when View first appeared. The cache retained 16 entries after both tabs had been measured. The visible View tree used three focus handles and Home used thirteen. Entity notifications count GPUI observations of changes to the ribbon. A host update can cause a render without a ribbon notification.
+
+| Elapsed time per transition | P50 µs | P95 µs | P99 µs | Max µs |
+| --- | ---: | ---: | ---: | ---: |
+| Synchronous call including direct delivery | 14.2 | 96.4 | 136.4 | 287.7 |
+| Issue to ribbon render entry | 161.7 | 279.9 | 343.9 | 527.7 |
+
+Both clocks start just before dispatch. The second includes the first. It uses the ribbon's most recent render timestamp before the next scheduled action. It excludes subsequent layout, paint and presentation. The action sequence uses the production dispatcher and direct focus, bypassing hardware input.
+
+All three resize trials reached 820–1000 logical pixels and restored a fully fitting body at 1000. Clipped/fitting counts were 426/409, 392/411 and 402/406. Each callback observed the preceding arrangement. The two viewports arranged 1,670, 1,606 and 1,616 times in total per run. No resize rebuilt a projection or requested an intrinsic measurement. Each retained 15 entries and 13 handles on Home. Five seconds after restoration private memory was 74.3, 73.9 and 75.7 MiB, below the respective starting samples of 76.6, 76.3 and 76.5 MiB.
+
+### Five cycles in one process
+
+The separate `ribbon-retention` diagnostic ran one release process for about 100 seconds on the same Intel adapter. Each cycle includes two seconds to settle, six seconds of direct interaction, six seconds of resizing and six seconds of recovery. Both phases use the reduced host width. The probe restores Home and clears Bold between phases without remounting. Memory columns are samples five seconds after requesting restoration. The starting process used 107.8 MiB working set and 76.4 MiB private.
+
+| Cycle | Transitions | Clicks / executions | Active P95 ms | Resize P95 ms | New text misses | Working MiB | Private MiB |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 357 | 179 / 179 | 17.82 | 10.62 | 1 | 106.3 | 74.3 |
+| 2 | 358 | 180 / 180 | 17.75 | 10.70 | 0 | 105.3 | 73.4 |
+| 3 | 361 | 180 / 180 | 17.87 | 10.56 | 0 | 105.7 | 73.7 |
+| 4 | 358 | 180 / 180 | 17.75 | 10.06 | 0 | 105.2 | 73.2 |
+| 5 | 361 | 180 / 180 | 17.80 | 10.34 | 0 | 107.3 | 75.3 |
+
+Every cycle restored 1000 logical pixels, a fitting body, 16 cached measurements and 13 handles. Private memory fluctuated without consistent growth and ended 1.1 MiB below the first starting sample. This short run cannot establish long-term retention. The two intervals over 50 ms occurred during cycle 1 interaction (interval 212, 53.47 ms) and cycle 3 resize (interval 368, 58.61 ms).
+
+### Long interval follow-up
+
+Because the 51.79 and 53.47 ms interaction gaps occurred close together in the callback sequence (211 and 212), repeated the standalone `ribbon` workload in three fresh Intel processes with the same hash. P95 was 17.67, 17.74 and 18.00 ms. Maxima were 34.33, 33.23 and 45.49 ms. Each run delivered 180 clicks and 180 executions. No gap exceeded 50 ms on repeat. The evidence does not isolate a repeatable slow command or rule out future stalls. Keep these follow-up runs separate from the baseline. A deliberately incorrect expected executable hash was rejected before launch.
+
+### Reproduce the comparison
+
+Use the [workspace setup](../README.md#run-the-showcase-on-windows) and build the ordinary release executable. Choose fresh names for each run. The current M2 build hash can differ on another machine. Confirm the reference hash against the table before running it. The sampler verifies each executable before launch, then checks the renderer reported by the live GPUI window. Both binaries use the same isolated location with the same filename. Running two processes concurrently would invalidate this comparison.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'target\m2g-comparison'
+New-Item -ItemType Directory -Path $base | Out-Null
+New-Item -ItemType Directory -Path "$base\scripts","$base\target\release" | Out-Null
+Copy-Item -LiteralPath scripts\Measure-Showcase.ps1 -Destination "$base\scripts"
+$files = @{ m1 = 'artifacts\m2a-m1-baseline\ribbonkit-showcase.exe'
+            m2 = 'target\release\ribbonkit-showcase.exe' }
+$hashes = @{ m1 = 'C66E02272FB0516E2E65D41E3D75988814FCD6F7420CE1D228C35711046CAB79'
+             m2 = (Get-FileHash -LiteralPath $files.m2).Hash }
+$env:RIBBONKIT_TRACE_IDLE = $null
+foreach ($pass in 1..3) {
+    $order = if ($pass -eq 2) { 'm2','m1' } else { 'm1','m2' }
+    foreach ($version in $order) {
+        Copy-Item -LiteralPath $files[$version] -Destination "$base\target\release\ribbonkit-showcase.exe" -Force
+        & "$base\scripts\Measure-Showcase.ps1" -Profile release -ExpectedAdapter 'Intel(R) Graphics' -ExpectedHash $hashes[$version] -Workload motion,scroll,resize -RunName "$version-$pass"
+    }
+}
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash=$hashes.m2 }
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -RunName m2g-idle-01 -Repeat 3
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -RunName m2g-controls-01 -Repeat 3
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m2g-retain-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon -Repeat 3 -RunName m2g-active-recheck
+```
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

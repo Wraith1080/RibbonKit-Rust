@@ -1,9 +1,11 @@
 //! Finite, opt-in runs for measuring render callbacks separately from screen presents.
+mod ribbon;
 use crate::{
     Showcase,
     motion::{Samples, ping_pong},
 };
 use gpui::{App, Bounds, Context, FocusHandle, Pixels, Point, Window, point, px, size};
+use ribbon::Active;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,18 +15,54 @@ pub enum Workload {
     Motion,
     Scroll,
     Resize,
+    Ribbon,
+    RibbonResize,
+    RibbonRetention,
 }
 
 impl Workload {
+    const ALL: [Self; 8] = [
+        Self::Idle,
+        Self::Foundation,
+        Self::Motion,
+        Self::Scroll,
+        Self::Resize,
+        Self::Ribbon,
+        Self::RibbonResize,
+        Self::RibbonRetention,
+    ];
+
     pub fn parse(name: &str) -> Self {
-        match name {
-            "idle" => Self::Idle,
-            "foundation" => Self::Foundation,
-            "motion" => Self::Motion,
-            "scroll" => Self::Scroll,
-            "resize" => Self::Resize,
-            _ => panic!("Expected --probe=idle, foundation, motion, scroll or resize"),
+        Self::ALL
+            .into_iter()
+            .find(|w| w.name() == name)
+            .expect("unknown probe workload")
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Foundation => "foundation",
+            Self::Motion => "motion",
+            Self::Scroll => "scroll",
+            Self::Resize => "resize",
+            Self::Ribbon => "ribbon",
+            Self::RibbonResize => "ribbon-resize",
+            Self::RibbonRetention => "ribbon-retention",
         }
+    }
+
+    pub fn foundation(self) -> bool {
+        matches!(self, Self::Foundation | Self::Ribbon) || self.constrained()
+    }
+    pub fn constrained(self) -> bool {
+        matches!(self, Self::RibbonResize | Self::RibbonRetention)
+    }
+    fn idle(self) -> bool {
+        matches!(self, Self::Idle | Self::Foundation)
+    }
+    fn resize(self) -> bool {
+        matches!(self, Self::Resize | Self::RibbonResize)
     }
 }
 
@@ -71,6 +109,11 @@ impl IdleSnapshot {
 }
 
 pub struct Probe {
+    pub(crate) notifications: usize,
+    pub(crate) selections: usize,
+    active: Option<Active>,
+    clipped: usize,
+    fits: usize,
     ribbon: Option<ribbonkit_gpui::RibbonDiagnostics>,
     previous: Option<IdleSnapshot>,
     workload: Workload,
@@ -90,67 +133,85 @@ impl Showcase {
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |view, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            let Ok(original_size) = view.update_in(cx, |this, window, cx| {
-                let idle = matches!(workload, Workload::Idle | Workload::Foundation);
-                this.probe = Some(Probe {
-                    ribbon: this.ribbon_diagnostics(cx),
-                    previous: (idle && std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
-                        .then(|| IdleSnapshot::read(window, cx)),
-                    workload,
-                    start: Instant::now(),
-                    renders: 0,
-                    samples: Samples::default(),
-                    min_width: f32::MAX,
-                    max_width: 0.,
-                    max_scroll: (0., 0.),
-                });
-                println!("probe_start={workload:?}");
-                if !idle {
-                    cx.notify();
-                }
-                window.viewport_size()
-            }) else {
-                return;
+            let retention = workload == Workload::RibbonRetention;
+            let phases = if retention {
+                &[Workload::Ribbon, Workload::RibbonResize][..]
+            } else {
+                std::slice::from_ref(&workload)
             };
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                if let Some(probe) = this.probe.take() {
-                    if let (Some(start), Some(end)) = (probe.ribbon, this.ribbon_diagnostics(cx)) {
-                        println!("ribbon_renders={} projections={} intrinsic_requests={} intrinsic_misses={} arrangements={} entries={} handles={}",
-                            end.renders - start.renders, end.projections - start.projections,
-                            end.requests - start.requests, end.misses - start.misses,
-                            end.arrangements - start.arrangements, end.entries, end.handles);
+            for cycle in 1..=if retention { 5 } else { 1 } {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                for &mode in phases {
+                    let Ok(original_size) = view.update_in(cx, |this, window, cx| {
+                        if mode == Workload::Ribbon {
+                            Active::schedule(cx.entity(), window);
+                        }
+                        this.probe = Some(Probe {
+                            active: (mode == Workload::Ribbon).then(|| Active::new(this)),
+                            notifications: 0,
+                            selections: 0,
+                            clipped: 0,
+                            fits: 0,
+                            ribbon: this.ribbon_diagnostics(cx),
+                            previous: (mode.idle()
+                                && std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
+                            .then(|| IdleSnapshot::read(window, cx)),
+                            workload: mode,
+                            start: Instant::now(),
+                            renders: 0,
+                            samples: Samples::default(),
+                            min_width: f32::MAX,
+                            max_width: 0.,
+                            max_scroll: (0., 0.),
+                        });
+                        if cycle == 1 && mode == phases[0] {
+                            println!("probe_start={}", workload.name());
+                        }
+                        if retention {
+                            println!("cycle={cycle} phase={}", mode.name());
+                        }
+                        if !mode.idle() && mode != Workload::Ribbon {
+                            cx.notify();
+                        }
+                        window.viewport_size()
+                    }) else {
+                        return;
+                    };
+                    cx.background_executor().timer(Duration::from_secs(6)).await;
+                    if view
+                        .update_in(cx, |this, window, cx| {
+                            let probe = this.probe.take().unwrap();
+                            probe.report(this, cx);
+                            if retention && mode == Workload::Ribbon {
+                                ribbon::restore(this, window, cx);
+                            }
+                            if mode.resize() {
+                                window.resize(original_size);
+                                println!("resize_recovery_start=true");
+                            }
+                        })
+                        .is_err()
+                    {
+                        return;
                     }
-                    println!(
-                        "elapsed_s={:.3} renders={}",
-                        probe.start.elapsed().as_secs_f64(),
-                        probe.renders
-                    );
-                    if probe.renders > 0 {
-                        println!(
-                            "width_px={:.1}..{:.1} max_scroll_px={:.1},{:.1}",
-                            probe.min_width,
-                            probe.max_width,
-                            probe.max_scroll.0,
-                            probe.max_scroll.1
-                        );
-                    }
-                    if let Some(s) = probe.samples.summary() {
-                        println!(
-                            "intervals={} p50_ms={:.2} p95_ms={:.2} p99_ms={:.2} max_ms={:.2}",
-                            s.count, s.median_ms, s.p95_ms, s.p99_ms, s.max_ms
-                        );
+                    if mode.resize() {
+                        cx.background_executor().timer(Duration::from_secs(6)).await;
+                        if mode == Workload::RibbonResize {
+                            let _ = view.update_in(cx, |this, window, cx| {
+                                let d = this.ribbon_diagnostics(cx).unwrap();
+                                let width = f32::from(window.viewport_size().width);
+                                println!(
+                                    "restored_width={width:.1} clipped={} entries={} handles={}",
+                                    d.body_clipped, d.entries, d.handles
+                                );
+                                assert!(
+                                    (width - f32::from(original_size.width)).abs() < 2.
+                                        && !d.body_clipped
+                                );
+                            });
+                        }
                     }
                 }
-                if workload == Workload::Resize {
-                    window.resize(original_size);
-                    println!("resize_recovery_start=true");
-                }
-            });
-            // Leave the same process idle so the sampler can observe retained memory.
-            if workload == Workload::Resize {
-                cx.background_executor().timer(Duration::from_secs(6)).await;
             }
             let _ = view.update_in(cx, |_, window, _| window.remove_window());
         })
@@ -164,6 +225,22 @@ impl Showcase {
         cx: &mut Context<Self>,
     ) -> Option<f32> {
         let probe = self.probe.as_mut()?;
+        if probe.workload == Workload::RibbonResize {
+            // The previous prepaint knows the actual body viewport and content extent.
+            let stats = self
+                .foundation
+                .as_ref()
+                .unwrap()
+                .ribbon()
+                .read(cx)
+                .diagnostics()
+                .unwrap();
+            if stats.body_clipped {
+                probe.clipped += 1;
+            } else {
+                probe.fits += 1;
+            }
+        }
         let width = f32::from(window.viewport_size().width);
         probe.min_width = probe.min_width.min(width);
         probe.max_width = probe.max_width.max(width);
@@ -178,10 +255,11 @@ impl Showcase {
         }
         let t = ping_pong(elapsed);
         match probe.workload {
-            Workload::Idle | Workload::Foundation => return None,
+            Workload::Idle | Workload::Foundation | Workload::Ribbon => return None,
+            Workload::RibbonRetention => unreachable!(),
             Workload::Motion => (),
             Workload::Scroll => self.scroll.set_offset(point(px(-480. * t), px(-880. * t))),
-            Workload::Resize => {
+            Workload::Resize | Workload::RibbonResize => {
                 // Resize outside the render pass to avoid re-entering layout.
                 cx.on_next_frame(window, move |this, window, _| {
                     if this.probe.is_some() {
@@ -193,4 +271,61 @@ impl Showcase {
         window.request_animation_frame();
         Some(t)
     }
+}
+
+impl Probe {
+    fn report(self, host: &Showcase, cx: &App) {
+        let elapsed = self.start.elapsed().as_secs_f64();
+        if let (Some(start), Some(end)) = (self.ribbon, host.ribbon_diagnostics(cx)) {
+            println!(
+                "ribbon_renders={} projections={} intrinsic_requests={} intrinsic_misses={} arrangements={} entries={} handles={} notifications={}",
+                end.renders - start.renders,
+                end.projections - start.projections,
+                end.requests - start.requests,
+                end.misses - start.misses,
+                end.arrangements - start.arrangements,
+                end.entries,
+                end.handles,
+                self.notifications
+            );
+        }
+        println!("elapsed_s={elapsed:.3} renders={}", self.renders);
+        if self.renders > 0 {
+            println!(
+                "width_px={:.1}..{:.1} max_scroll_px={:.1},{:.1}",
+                self.min_width, self.max_width, self.max_scroll.0, self.max_scroll.1
+            );
+        }
+        if let Some(s) = self.samples.summary() {
+            println!(
+                "intervals={} p50_ms={:.2} p95_ms={:.2} p99_ms={:.2} max_ms={:.2}",
+                s.count, s.median_ms, s.p95_ms, s.p99_ms, s.max_ms
+            );
+            for (i, ms) in self.samples.long_intervals() {
+                println!("long_interval={i} ms={ms:.2}");
+            }
+        }
+        if let Some(active) = self.active {
+            active.finish(host, self.selections, cx);
+        }
+        if self.workload == Workload::RibbonResize {
+            println!(
+                "clipped_samples={} fitting_samples={}",
+                self.clipped, self.fits
+            );
+            assert!(
+                self.clipped > 0 && self.fits > 0 && self.min_width < 830. && self.max_width > 990.
+            );
+        }
+    }
+}
+
+#[test]
+fn workload_arguments_round_trip_on_the_wire() {
+    for mode in Workload::ALL {
+        assert_eq!(Workload::parse(mode.name()), mode);
+    }
+    assert_eq!(Workload::RibbonResize.name(), "ribbon-resize");
+    assert!(Workload::RibbonResize.resize());
+    assert!(!Workload::Resize.foundation());
 }

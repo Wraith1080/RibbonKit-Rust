@@ -4,7 +4,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Stateful, Subscription, WeakEntity, Window, accesskit::Action,
     prelude::*,
 };
-use ribbonkit_core::{Input, Target};
+use ribbonkit_core::{Input, PlacementId, Target};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,9 +123,17 @@ impl Route {
         });
     }
 
+    fn placement(ribbon: &gpui::Entity<Ribbon>, id: PlacementId, cx: &App) -> Self {
+        Self {
+            generation: ribbon.read(cx).generation,
+            ribbon: ribbon.downgrade(),
+            target: Target::Placement(id),
+        }
+    }
+
     // GPUI pairs edges and checks keyboard focus generation. Check our own
     // generation too, since the source behind a stable ID can change.
-    fn commit(&self, press: Option<Press>, window: &mut Window, cx: &mut App) {
+    fn commit(&self, press: Option<Press>, window: &mut Window, cx: &mut App) -> bool {
         let delivery = self.ribbon.update(cx, |r, cx| {
             if !self.live(r) {
                 return None;
@@ -157,11 +165,40 @@ impl Route {
         });
         if let Ok(Some((activation, sink))) = delivery {
             sink(activation, window, cx);
+            true
+        } else {
+            false
         }
     }
 }
 
 impl Ribbon {
+    /// Focus and reveal an eligible placement on the selected tab.
+    /// Returns false for an inactive mount or unavailable placement.
+    pub fn focus_placement(
+        ribbon: &gpui::Entity<Self>,
+        id: PlacementId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let route = Route::placement(ribbon, id, cx);
+        route.request_focus(window, cx);
+        let r = ribbon.read(cx);
+        route.live(r) && r.handles[&route.target].is_focused(window)
+    }
+
+    /// Deliver a direct activation through the same route as an accessible click.
+    /// Returns whether the host received a click, including event-only launchers.
+    /// Call outside the host and ribbon updates so the sink can update either.
+    pub fn activate_placement(
+        ribbon: &gpui::Entity<Self>,
+        id: PlacementId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        Route::placement(ribbon, id, cx).commit(None, window, cx)
+    }
+
     /// Disarm without dispatching. Hosts receiving an external interruption
     /// (for example a native capture-loss notification) can forward it here.
     /// Returns whether a press was pending.
@@ -222,7 +259,7 @@ impl Ribbon {
                 focus.request_focus(window, cx)
             })
             .on_a11y_action(Action::Click, move |_, window, cx| {
-                route.commit(None, window, cx)
+                route.commit(None, window, cx);
             })
     }
 }

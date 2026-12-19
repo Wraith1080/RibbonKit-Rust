@@ -24,6 +24,10 @@ pub(super) type Sink = Rc<dyn Fn(Activation, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RibbonDiagnostics {
     pub renders: u64,
+    /// Start of the most recent ribbon render, before layout and paint.
+    pub last_render: Option<std::time::Instant>,
+    /// Whether the last arranged body extended past its viewport.
+    pub body_clipped: bool,
     pub projections: u64,
     pub requests: u64,
     pub misses: u64,
@@ -102,6 +106,7 @@ impl Ribbon {
         self.cache.stats.map(|stats| RibbonDiagnostics {
             arrangements: self.strip.arrangements() + self.body.arrangements(),
             handles: self.handles.len(),
+            body_clipped: self.view.panel.is_some() && self.body.clipped(),
             ..stats
         })
     }

@@ -460,6 +460,8 @@ fn pointer_requires_matching_edges_and_cancels_on_capture_loss_signals() {
                 center(r.view.layout.groups[1].items[0].target),
             )
         });
+        let warm = cx.update(|_, a| ribbon.read(a).diagnostics().unwrap());
+        cx.simulate_mouse_move(hit, None, Default::default());
         let outside = point(px(-30.), px(-20.));
         let down =
             |cx: &mut VisualTestContext| cx.simulate_mouse_down(hit, Left, Default::default());
@@ -486,6 +488,13 @@ fn pointer_requires_matching_edges_and_cancels_on_capture_loss_signals() {
         cx.simulate_mouse_move(other, None, Default::default());
         release(cx);
         assert_eq!(clicks.borrow().len(), 1, "buttonless move");
+        cx.run_until_parked();
+        let after = cx.update(|_, a| ribbon.read(a).diagnostics().unwrap());
+        assert!(after.renders > warm.renders);
+        assert_eq!(after.requests, warm.requests);
+        assert_eq!(after.misses, warm.misses);
+        assert_eq!(after.entries, warm.entries);
+        assert_eq!(after.handles, warm.handles);
         down(cx);
         cx.simulate_keystrokes("escape");
         release(cx);
@@ -654,4 +663,39 @@ fn stale_routes_and_rapid_pointer_edges_do_not_cross_generations() {
         });
         assert!(clicks.borrow().is_empty());
     }
+}
+
+#[test]
+fn host_activation_uses_live_placements_and_respects_disabled_and_suspended_state() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    cx.update(|w, a| {
+        let ribbon = host.read(a).ribbons[0].clone();
+        assert!(Ribbon::focus_placement(&ribbon, "bold".into(), w, a));
+        assert!(Ribbon::activate_placement(&ribbon, "bold".into(), w, a));
+        assert_eq!(
+            ribbon
+                .read(a)
+                .session()
+                .placement_state(&"bold".into())
+                .unwrap()
+                .checked,
+            Some(true)
+        );
+        ribbon.update(a, |r, cx| {
+            r.apply([Update::Enabled(target("bold"), false)], w, cx)
+                .unwrap()
+        });
+        for id in ["bold", "unknown"] {
+            assert!(!Ribbon::focus_placement(&ribbon, id.into(), w, a));
+            assert!(!Ribbon::activate_placement(&ribbon, id.into(), w, a));
+        }
+        ribbon.update(a, |r, cx| r.set_suspended(true, w, cx));
+        assert!(!Ribbon::activate_placement(&ribbon, "more".into(), w, a));
+        ribbon.update(a, |r, cx| r.set_suspended(false, w, cx));
+        assert!(Ribbon::activate_placement(&ribbon, "more".into(), w, a));
+        ribbon.update(a, |r, cx| r.select_tab("view".into(), w, cx).unwrap());
+        assert!(!Ribbon::activate_placement(&ribbon, "more".into(), w, a));
+        assert_eq!(*host.read(a).clicks.borrow(), ["0/bold", "0/more"]);
+    });
 }

@@ -129,6 +129,23 @@ After building release, run the [M1 workloads](docs/performance.md#m1-verificati
 
 Omit `-Workload` to run the original four workloads. The `foundation` workload now mounts the reusable view. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
 
+### Measure the reusable ribbon
+
+The three extra workloads are opt-in. Build the ordinary release binary first. Each log records its SHA-256, the actual hardware renderer, callback intervals and process samples. Use `-ExpectedHash` when comparing saved builds.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+cargo build --offline --locked --release
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon,ribbon-resize -Repeat 3 -RunName controls-01
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon-retention -RunName retention-01
+```
+
+- `ribbon` focuses and activates both Bold placements, activates Paste and the Font launcher, and selects View and Home. Check completed cycles, any partial cycle, handler time and elapsed time to the ribbon render callback. The harness checks actual command counts, selection changes and the resulting toggle and tab state.
+- `ribbon-resize` leaves 108 logical pixels on either side of the ribbon to exercise both clipping and fitting while resizing. The sampler checks the sweep and records memory five seconds after restoration.
+- `ribbon-retention` runs five interaction, resize and recovery cycles in one process, taking about 100 seconds. `-Repeat` always launches fresh processes.
+
+Keep the window visible and untouched throughout each run. Each `long_interval` entry identifies a gap over 50 ms. Callback intervals, handler time and time to enter the next render measure different parts of the pipeline. See [M2-G measurements](docs/performance.md#m2-g-measurements) for limitations.
+
 ## Project notes
 
 - [M0 findings, architecture and manual checks](docs/m0.md)

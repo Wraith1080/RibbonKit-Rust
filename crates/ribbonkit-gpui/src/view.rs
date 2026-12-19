@@ -411,6 +411,7 @@ impl Render for Ribbon {
         self.update_scale(window);
         if let Some(stats) = &mut self.cache.stats {
             stats.renders += 1;
+            stats.last_render = Some(std::time::Instant::now());
         }
         let focused = self
             .handles

@@ -27,6 +27,14 @@ pub(super) struct Foundation {
 }
 
 impl Foundation {
+    pub(crate) fn ribbon(&self) -> Entity<Ribbon> {
+        self.ribbon.clone()
+    }
+
+    pub(crate) fn counts(&self) -> (u32, u32) {
+        (self.demo.log.clicks, self.demo.log.executions)
+    }
+
     fn row(&self) -> Div {
         div()
             .flex()
@@ -34,7 +42,7 @@ impl Foundation {
             .when(self.demo.rtl, |r| r.flex_row_reverse())
     }
 
-    fn frame(&self) -> Div {
+    fn frame(&self, constrained: bool) -> Div {
         let c = self.demo.theme.colors();
         let m = self.demo.theme.metrics();
         let frame = div()
@@ -59,6 +67,8 @@ impl Foundation {
                     .child("Project brief"),
             );
         frame
+            // Leave room for side panels so the resize sweep crosses the body extent.
+            .when(constrained, |f| f.mx(px(108.)))
             .when(self.demo.narrow, |f| f.w(px(224.)).self_center())
             .child(self.ribbon.clone())
     }
@@ -207,7 +217,10 @@ impl Showcase {
                             .child(self.option(Direction, p, cx)),
                     ),
             )
-            .child(self.foundation().frame())
+            .child(
+                self.foundation()
+                    .frame(self.workload.is_some_and(|w| w.constrained())),
+            )
             .child(
                 div()
                     .id("result")

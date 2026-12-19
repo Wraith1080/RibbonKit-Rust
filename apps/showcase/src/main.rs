@@ -92,6 +92,7 @@ struct Showcase {
     last_input: String,
     adapter: String,
     probe: Option<Probe>,
+    workload: Option<Workload>,
     // A fixed logical viewport for the optional DPI captures.
     preview: Option<gpui::Size<gpui::Pixels>>,
 }
@@ -143,7 +144,7 @@ impl Showcase {
                 .collect(),
             page: match workload {
                 Some(Workload::Scroll) => Page::Scroll,
-                Some(Workload::Foundation) => Page::Foundation,
+                Some(w) if w.foundation() => Page::Foundation,
                 _ => Page::Motion,
             },
             dark: false,
@@ -157,6 +158,7 @@ impl Showcase {
             last_input: "Waiting for wheel or touchpad input".into(),
             adapter,
             probe: None,
+            workload,
             preview: None,
         };
         if app.page == Page::Foundation {
@@ -430,7 +432,9 @@ fn main() {
             "--native" => custom_chrome = false,
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
             _ => {
-                panic!("Use --native or --probe=idle|foundation|motion|scroll|resize")
+                panic!(
+                    "Use --native or --probe=idle|foundation|motion|scroll|resize|ribbon|ribbon-resize|ribbon-retention"
+                )
             }
         }
     }

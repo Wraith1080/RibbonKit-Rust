@@ -2,12 +2,13 @@
 [CmdletBinding()]
 param(
     [ValidateSet("debug","release")][string[]]$Profile = @("debug","release"),
-    [ValidateSet("idle","foundation","motion","scroll","resize")][string[]]$Workload = @("idle","motion","scroll","resize"),
+    [ValidateSet("idle","foundation","motion","scroll","resize","ribbon","ribbon-resize","ribbon-retention")][string[]]$Workload = @("idle","motion","scroll","resize"),
     [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
     [switch]$Nvidia,
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$RunName
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$RunName,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHash
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -42,6 +43,8 @@ foreach ($build in $Profile) {
     if (!(Test-Path -LiteralPath $exe)) { throw "Build $build first." }
     foreach ($case in $cases) {
         $mode = $case.Mode.ToLowerInvariant()
+        $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+        if ($ExpectedHash -and $hash -ne $ExpectedHash) { throw "Unexpected executable hash for $exe" }
         $arguments = "--probe=$mode"
         $start = [Diagnostics.ProcessStartInfo]::new($exe,$arguments)
         $start.UseShellExecute = $false
@@ -53,6 +56,7 @@ foreach ($build in $Profile) {
         $gpu = $null
         $lines = [Collections.Generic.List[string]]::new()
         try {
+            $lines.Add("sha256=$hash")
             $device = $null
             $lines.Add("power=$([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus) trial=$($case.Trial)")
             do {
@@ -92,18 +96,23 @@ foreach ($build in $Profile) {
             $seconds = $watch.Elapsed.TotalSeconds
             $cpuPct = ($app.TotalProcessorTime - $cpu).TotalSeconds / $seconds / [Environment]::ProcessorCount * 100
             $lines.Add("sample_s=$([Math]::Round($seconds,3)) cpu_pct=$([Math]::Round($cpuPct,3)) $(Get-ShowcaseMemory $app)")
-            if ($mode -eq "resize") {
-                do {
-                    $line = Read-ShowcaseLine $app
-                    $lines.Add($line)
-                } until ($line -eq "resize_recovery_start=true")
-                Start-Sleep -Seconds 5
-                $app.Refresh()
-                if ($app.HasExited) { throw "Window closed early during resize recovery" }
-                $lines.Add("recovery_s=5 $(Get-ShowcaseMemory $app)")
+            if ($mode -in "resize","ribbon-resize","ribbon-retention") {
+                $cycles = if ($mode -eq 'ribbon-retention') { 5 } else { 1 }
+                for ($cycle = 1; $cycle -le $cycles; $cycle++) {
+                    do {
+                        $line = Read-ShowcaseLine $app
+                        $lines.Add($line)
+                    } until ($line -eq "resize_recovery_start=true")
+                    Start-Sleep -Seconds 5
+                    $app.Refresh()
+                    if ($app.HasExited) { throw "Window closed early during resize recovery" }
+                    $lines.Add("recovery_s=5 $(Get-ShowcaseMemory $app)")
+                }
             }
+            # A slow run can report many long intervals. Drain the pipe before waiting.
+            $readTail = $app.StandardOutput.ReadToEndAsync()
             if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw "$build-$mode failed to exit normally" }
-            $tail = $app.StandardOutput.ReadToEnd().Trim()
+            $tail = $readTail.Result.Trim()
             if ($tail) { $lines.Add($tail) }
             if ($trace) {
                 $done = $trace.WaitForExit(5000)
@@ -114,6 +123,29 @@ foreach ($build in $Profile) {
                 }
             }
             $lines | Set-Content -LiteralPath "$stem.log" -Encoding utf8
+            $log = ($lines -join "`n") -split '\r?\n'
+            if ($mode -notin 'idle','foundation' -and !($log -match '^intervals=[1-9]')) {
+                throw "No callback intervals in $stem.log"
+            }
+            if ($mode -eq 'scroll' -and !($log -match 'max_scroll_px=4[6-8]\d\.\d,8[6-8]\d\.\d')) {
+                throw "Scroll did not traverse both axes in $stem.log"
+            }
+            if ($mode -in 'ribbon','ribbon-retention') {
+                $runs = if ($mode -eq 'ribbon') { 1 } else { 5 }
+                foreach ($pattern in '^cycles=[1-9]', '^timing=handler ', '^timing=to_render ') {
+                    if (@($log -match $pattern).Count -ne $runs) { throw "Incomplete ribbon sample in $stem.log" }
+                }
+            }
+            if ($mode -in 'resize','ribbon-resize','ribbon-retention') {
+                if (@($log -match '^width_px=82\d\.\d\.\.(99\d|1000)\.\d ').Count -ne $cycles) {
+                    throw "Incomplete resize sweep in $stem.log"
+                }
+                if ($mode -ne 'resize') {
+                    foreach ($pattern in '^clipped_samples=[1-9]\d* fitting_samples=[1-9]', '^restored_width=\S+ clipped=false') {
+                        if (@($log -match $pattern).Count -ne $cycles) { throw "Missing body geometry in $stem.log" }
+                    }
+                }
+            }
             Write-Output "$build-$mode ($($case.Trial)/$Repeat)"
             $lines
         } finally {

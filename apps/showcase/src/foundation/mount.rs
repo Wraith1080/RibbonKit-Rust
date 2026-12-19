@@ -129,7 +129,9 @@ impl Showcase {
         let options = RibbonOptions::try_new("foundation", language.ribbon_name())
             .unwrap()
             .fallback_focus(self.navigation[Page::Foundation as usize].clone())
-            .diagnostics(std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
+            .diagnostics(
+                self.workload.is_some() || std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some(),
+            )
             .theme(demo.theme.clone())
             .resources(language.resources());
         let host = cx.weak_entity();
@@ -148,8 +150,21 @@ impl Showcase {
                 },
             )
         });
-        cx.subscribe(&ribbon, |_, _, _: &SelectionChanged, cx| cx.notify())
+        if self.workload.is_some() {
+            cx.observe(&ribbon, |this, _, _| {
+                if let Some(probe) = &mut this.probe {
+                    probe.notifications += 1;
+                }
+            })
             .detach();
+        }
+        cx.subscribe(&ribbon, |this, _, _: &SelectionChanged, cx| {
+            if let Some(probe) = &mut this.probe {
+                probe.selections += 1;
+            }
+            cx.notify();
+        })
+        .detach();
         self.foundation = Some(Foundation { demo, ribbon });
     }
 }

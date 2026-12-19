@@ -120,6 +120,10 @@ impl Scroll {
         }
     }
 
+    pub fn clipped(&self) -> bool {
+        self.0.borrow().limit > 0.
+    }
+
     pub fn arrangements(&self) -> u64 {
         self.0.borrow().arrangements
     }

@@ -4,7 +4,9 @@
 
 **[M2-F](m2.md#m2-f-switch-foundations) makes the reusable ribbon the only Foundations page.** Run the showcase and press Ctrl+5. Try Language, RTL, Lock Home and Lock Clipboard. The page combines [fixed layout](m2.md#m2-a-fixed-layout), [the GPUI mount](m2.md#m2-b-gpui-preview), [visual composition](m2.md#m2-c-visual-composition), [input and focus](m2.md#m2-d-input-and-focus) and [accessibility and language](m2.md#m2-e-accessibility-and-language). Track missing Windows structure and offscreen signals, intermittent foreground focus reporting and silent native capture loss before sign-off.
 
-**Next is M2-G (High)** for [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance) and milestone review. See the [seven slices and effort levels](m2.md#implementation-sequence).
+**[M2-G](m2.md#m2-g-measurements-and-review) is ready for owner review.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
+
+**Next after review is M3 planning.** Define adaptive sizing, collapse and overflow with the [two independent scrollers and motion behavior](#m3-scrolling-and-animation). Carry the M2 performance and accessibility checks into each slice.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

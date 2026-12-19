@@ -75,6 +75,18 @@ impl Samples {
         }
     }
 
+    pub fn duration(&mut self, duration: Duration) {
+        self.intervals.push(duration);
+    }
+
+    pub fn long_intervals(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.intervals
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d > Duration::from_millis(50))
+            .map(|(i, d)| (i + 1, d.as_secs_f64() * 1000.))
+    }
+
     pub fn summary(&self) -> Option<IntervalSummary> {
         if self.intervals.is_empty() {
             return None;
@@ -172,4 +184,16 @@ mod tests {
         assert_eq!(ping_pong(DURATION), 1.);
         assert_eq!(ping_pong(DURATION * 2), 0.);
     }
+}
+
+#[test]
+fn long_intervals_keep_the_original_order_and_exclude_exactly_fifty_ms() {
+    let mut samples = Samples::default();
+    for ms in [50, 75, 16, 51] {
+        samples.duration(Duration::from_millis(ms));
+    }
+    assert_eq!(
+        samples.long_intervals().collect::<Vec<_>>(),
+        [(2, 75.), (4, 51.)]
+    );
 }
