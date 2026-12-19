@@ -109,6 +109,9 @@ pub fn run(foundation: bool, m2: bool) {
                             (Page::Foundation, "dark-touch-rtl"),
                             (Page::Foundation, "light-touch-ltr"),
                             (Page::Foundation, "dark-compact-rtl"),
+                            (Page::Foundation, "arabic-rtl"),
+                            (Page::Foundation, "hebrew-rtl"),
+                            (Page::Foundation, "mixed-ltr"),
                         ]
                     } else if foundation {
                         &[
@@ -132,6 +135,7 @@ pub fn run(foundation: bool, m2: bool) {
                                     this.foundation.capture_preview(
                                         this.dark,
                                         name.contains("-touch-"),
+                                        name,
                                         window,
                                         cx,
                                     );
@@ -284,6 +288,40 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
     };
     // Sample the inset between the fixed card border and the scrollable row.
     assert_eq!(at(220, 236), body);
+    if matches!(name, "arabic-rtl" | "hebrew-rtl" | "mixed-ltr") {
+        // Sample shaped label regions independently of the fallback glyphs.
+        let regions = match name {
+            "mixed-ltr" => [
+                (224, 320, 160),
+                (247, 275, 244),
+                (430, 505, 249),
+                (632, 699, 200),
+            ],
+            "hebrew-rtl" => [
+                (706, 732, 160),
+                (670, 710, 244),
+                (466, 540, 244),
+                (328, 367, 200),
+            ],
+            _ => [
+                (650, 729, 160),
+                (671, 710, 244),
+                (478, 541, 244),
+                (345, 382, 200),
+            ],
+        };
+        for (start, end, y) in regions {
+            let ink = (start..end).any(|x| (y - 6..=y + 6).any(|y| at(x, y)[1] < 145));
+            assert!(ink, "missing text in {name} at {scale}% near {start},{y}");
+        }
+        // The short Hebrew header puts the rounded edge near x=713.
+        let marker_x = if name == "mixed-ltr" { 245 } else { 723 };
+        assert!(
+            (170..=177).any(|y| at(marker_x, y) == marker),
+            "tab marker in {name} at {scale}%"
+        );
+        return;
+    }
     if !dark {
         // The shadow crosses the strip seam and fades below the card.
         // Sample away from the selected marker and the preview frame.
@@ -304,7 +342,7 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
         (false, false) => (263, 288, 272),
         (false, true) => (288, 325, 342),
         (true, false) => (692, 667, 272),
-        (true, true) => (667, 630, 342),
+        (true, true) => (669, 634, 342),
     };
     let ink_center_twice = |x: u32, half_width: u32| {
         let mut rows = ((band_y - 7) * scale / 100..=(band_y + 7) * scale / 100).filter(|&y| {
@@ -321,10 +359,10 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
         "launcher more than one device pixel off center in {name} at {scale}%"
     );
     let icons = match (dark, touch) {
-        (true, true) => [(667, 246), (571, 263), (531, 263), (423, 246)],
+        (true, true) => [(669, 246), (575, 263), (535, 263), (422, 246)],
         (false, false) => [(263, 208), (325, 222), (352, 222), (456, 208)],
         (false, true) => [(288, 246), (384, 263), (424, 263), (532, 246)],
-        (true, false) => [(603, 222), (499, 208), (441, 194), (441, 216)],
+        (true, false) => [(603, 222), (495, 208), (443, 200), (443, 222)],
     };
     assert!(
         (y - 4..=y + 4).any(|y| at(x, y) == marker),

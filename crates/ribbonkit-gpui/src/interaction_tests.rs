@@ -1,4 +1,4 @@
-use crate::{Ribbon, RibbonOptions, SelectionChanged};
+use crate::{Ribbon, RibbonOptions, RibbonResources, SelectionChanged};
 use gpui::{
     Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, TestAppContext,
     VisualTestContext, Window, div, point, prelude::*, px,
@@ -164,6 +164,104 @@ fn edge(cx: &mut VisualTestContext, key: &'static str, down: bool, held: bool) {
     } else {
         cx.simulate_event(KeyUpEvent { keystroke });
     }
+}
+
+#[test]
+fn late_attachment_exposes_only_the_current_panel_and_survives_an_empty_selection() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let ribbon = cx.update(|_, a| host.read(a).ribbons[0].clone());
+    focus(cx, &ribbon, "bold");
+    cx.simulate_accessibility_activation();
+    let tree = |cx: &mut VisualTestContext| {
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            w.debug_a11y_tree_json().unwrap()
+        })
+    };
+    let first = tree(cx);
+    assert_eq!(first.matches("Font options").count(), 1);
+    assert!(!first.contains("Hidden"));
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            r.select_tab("view".into(), w, cx).unwrap();
+        })
+    });
+    let view = tree(cx);
+    assert!(!view.contains("Font options"));
+    assert!(view.contains("TabPanel"));
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            r.apply(
+                ["home", "disabled", "view"].map(|id| Update::Visible(target(id), false)),
+                w,
+                cx,
+            )
+            .unwrap();
+        })
+    });
+    let empty = tree(cx);
+    assert!(!empty.contains("TabPanel"));
+    assert!(!empty.contains("Font options"));
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            r.apply([Update::Visible(target("home"), true)], w, cx)
+                .unwrap();
+        })
+    });
+    assert_eq!(tree(cx).matches("Font options").count(), 1);
+}
+
+#[test]
+fn localized_names_and_truncated_labels_preserve_identity_and_focus_until_rebinding() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 2));
+    let (ribbon, sibling) = cx.update(|_, a| {
+        let pair = &host.read(a).ribbons;
+        (pair[0].clone(), pair[1].clone())
+    });
+    let mut definition = draft();
+    definition.commands[0].label.localization_key = Some("bold".into());
+    let full = "FormatPainterWithAVeryLongUnbrokenLabelThatNeedsSeveralMoreLines";
+    let resources = RibbonResources::new("id-ID")
+        .tab_list_name("Tab pita")
+        .text("bold", full)
+        .accessible_name(Target::Placement("more".into()), "Opsi fon lainnya")
+        .accessible_name(Target::Command("edit".into()), "Salin");
+    focus(cx, &ribbon, "bold");
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            let key = target("bold");
+            let id = r.view.nodes[&key].id.clone();
+            let provider = r.view.nodes[&key].element.clone();
+            r.replace_definition(definition.clone().build().unwrap(), w, cx);
+            r.set_name("Perintah", cx).unwrap();
+            r.set_resources(resources, w, cx);
+            r.set_direction(Direction::Rtl, cx);
+            assert!(r.handles[&key].is_focused(w));
+            let label = &r.view.nodes[&key];
+            assert_eq!(label.id, id);
+            assert_eq!(label.element, provider);
+            assert_eq!(label.name.as_ref(), full);
+            assert!(label.display.ends_with('…'), "{}", label.display);
+            assert_eq!(
+                r.view.nodes[&target("more")].name.as_ref(),
+                "Opsi fon lainnya"
+            );
+            for copy in ["top", "paste"] {
+                assert_eq!(r.view.nodes[&target(copy)].name.as_ref(), "Salin");
+            }
+            let sibling_label = &sibling.read(cx).view.nodes[&key];
+            assert_ne!(sibling_label.id, id);
+            assert_eq!(sibling_label.name.as_ref(), "Bold");
+            definition.tabs[0].groups[0].items[0].command = "edit".into();
+            r.replace_definition(definition.build().unwrap(), w, cx);
+            assert_eq!(r.view.nodes[&key].id, id);
+            assert_ne!(r.view.nodes[&key].element, provider);
+            assert_eq!(r.view.nodes[&key].name.as_ref(), "Salin");
+        })
+    });
+    expect(cx, &ribbon, "bold");
 }
 
 #[test]

@@ -2,9 +2,9 @@
 
 [M1](m1.md) verified authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 exercises both libraries through diagnostic controls. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads.
 
-**[M2-D](m2.md#m2-d-input-and-focus) adds directional navigation, focus recovery and gesture cancellation.** Run the showcase with `--m2-preview` and press Ctrl+5. Try keyboard traversal with RTL and Narrow together. The [M2-B mount](m2.md#m2-b-gpui-preview) uses [M2-A fixed layout](m2.md#m2-a-fixed-layout) and [M2-C visual composition](m2.md#m2-c-visual-composition). Silent native capture loss remains a GPUI limitation.
+**[M2-E](m2.md#m2-e-accessibility-and-language) adds live language switching and Windows event verification.** Run the showcase with `--m2-preview` and press Ctrl+5. Try Language, RTL, Lock Home and Lock Clipboard. The preview combines [fixed layout](m2.md#m2-a-fixed-layout), [the GPUI mount](m2.md#m2-b-gpui-preview), [visual composition](m2.md#m2-c-visual-composition) and [input and focus](m2.md#m2-d-input-and-focus). Track missing Windows structure and offscreen signals, intermittent foreground focus reporting and silent native capture loss before sign-off.
 
-**Next is M2-E (Extra High)** for accessibility and localization. Switch the default page in F. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance) in G. See the [seven slices and effort levels](m2.md#implementation-sequence).
+**Next is M2-F (High)** to make the reusable controls the default Foundations page and retire the M1 presenters. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance) in G. See the [seven slices and effort levels](m2.md#implementation-sequence).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

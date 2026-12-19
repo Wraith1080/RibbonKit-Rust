@@ -3,7 +3,7 @@
 //! Keeping the original ID avoids a second, nested automation control.
 use gpui::{
     App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-    Role, Stateful, Window, accesskit,
+    Role, SharedString, Stateful, Window, accesskit,
 };
 
 pub(super) struct Control {
@@ -11,6 +11,24 @@ pub(super) struct Control {
     pub button: Stateful<Div>,
     pub enabled: bool,
     pub required: bool,
+    pub language: Option<SharedString>,
+}
+
+impl Control {
+    pub fn new(button: Stateful<Div>, enabled: bool) -> Self {
+        Self {
+            button,
+            enabled,
+            clip: None,
+            required: false,
+            language: None,
+        }
+    }
+
+    pub fn clipped(mut self, viewport: &crate::viewport::Scroll) -> Self {
+        self.clip = Some(viewport.clone());
+        self
+    }
 }
 
 impl Element for Control {
@@ -31,6 +49,9 @@ impl Element for Control {
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         self.button.write_a11y_info(node);
+        if let Some(language) = &self.language {
+            node.set_language(language.to_string());
+        }
         if let Some(clip) = &self.clip {
             clip.clip(node);
         }
@@ -39,6 +60,7 @@ impl Element for Control {
         }
         if !self.enabled {
             node.set_disabled();
+            node.clear_actions();
         }
     }
 

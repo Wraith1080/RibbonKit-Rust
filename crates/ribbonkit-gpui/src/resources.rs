@@ -8,12 +8,15 @@ use std::{collections::HashMap, fmt, fmt::Write};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RibbonResources {
     locale: SharedString,
+    pub(super) tab_list_name: Option<SharedString>,
     text: HashMap<String, SharedString>,
     names: HashMap<Target, SharedString>,
     icons: HashMap<String, SharedString>,
 }
 
 impl RibbonResources {
+    /// A BCP 47 tag inherited by the ribbon's AccessKit subtree.
+    /// Pass an empty string to inherit the application's language.
     pub fn new(locale: impl Into<SharedString>) -> Self {
         Self {
             locale: locale.into(),
@@ -23,6 +26,17 @@ impl RibbonResources {
 
     pub fn locale(&self) -> &str {
         &self.locale
+    }
+
+    /// Optional localized name for the tab strip, separate from the ribbon name.
+    pub fn tab_list_name(mut self, name: impl Into<SharedString>) -> Self {
+        let name = name.into();
+        self.tab_list_name = (!name.trim().is_empty()).then_some(name);
+        self
+    }
+
+    pub(super) fn language(&self) -> Option<SharedString> {
+        (!self.locale.trim().is_empty()).then(|| self.locale.clone())
     }
 
     pub fn text(mut self, key: impl Into<String>, value: impl Into<SharedString>) -> Self {

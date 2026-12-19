@@ -1,0 +1,130 @@
+//! Small host-owned catalogs for the reusable preview. Direction is independent.
+use ribbonkit_core::Target;
+use ribbonkit_gpui::RibbonResources;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Language {
+    English,
+    Indonesian,
+    Arabic,
+    Hebrew,
+    Mixed,
+}
+
+impl Language {
+    pub fn next(self) -> Self {
+        match self {
+            Self::English => Self::Indonesian,
+            Self::Indonesian => Self::Arabic,
+            Self::Arabic => Self::Hebrew,
+            Self::Hebrew => Self::Mixed,
+            Self::Mixed => Self::English,
+        }
+    }
+
+    pub fn button(self) -> &'static str {
+        match self {
+            Self::English => "Language · EN",
+            Self::Indonesian => "Language · ID",
+            Self::Arabic => "Language · AR",
+            Self::Hebrew => "Language · HE",
+            Self::Mixed => "Mixed scripts",
+        }
+    }
+
+    pub fn ribbon_name(self) -> &'static str {
+        match self {
+            Self::English => "Document commands",
+            Self::Indonesian => "Perintah dokumen",
+            Self::Arabic => "أوامر المستند",
+            Self::Hebrew => "פקודות מסמך",
+            Self::Mixed => "Document commands · 文書",
+        }
+    }
+
+    pub fn resources(self) -> RibbonResources {
+        let strings = match self {
+            Self::English => RibbonResources::new("en-US").tab_list_name("Ribbon tabs"),
+            Self::Indonesian => RibbonResources::new("id-ID")
+                .tab_list_name("Tab pita")
+                .text("tab.home", "Beranda")
+                .text("tab.view", "Tampilan")
+                .text("group.font", "Fon")
+                .text("group.favorites", "Favorit")
+                .text("group.clipboard", "Papan klip")
+                .text("group.editing", "Pengeditan")
+                .text("group.view", "Tampilan")
+                .text("commands.bold", "Tebal")
+                .text("edit.paint", "Salin format")
+                .text("edit.cut", "Potong")
+                .text("edit.copy", "Salin")
+                .text("edit.paste", "Tempel")
+                .text("edit.find", "Cari")
+                .text("edit.replace", "Ganti")
+                .text("edit.select", "Pilih semua")
+                .text("font.launcher", "Opsi fon lainnya")
+                .text("view.launcher", "Opsi tampilan"),
+            Self::Arabic => RibbonResources::new("ar-SA")
+                .tab_list_name("علامات تبويب الشريط")
+                .text("tab.home", "الصفحة الرئيسية")
+                .text("tab.view", "عرض")
+                .text("group.font", "خط")
+                .text("group.favorites", "المفضلة")
+                .text("group.clipboard", "الحافظة")
+                .text("group.editing", "تحرير")
+                .text("group.view", "عرض")
+                .text("commands.bold", "غامق")
+                .text("edit.paint", "نسخ التنسيق")
+                .text("edit.cut", "قص")
+                .text("edit.copy", "نسخ")
+                .text("edit.paste", "لصق")
+                .text("edit.find", "بحث")
+                .text("edit.replace", "استبدال")
+                .text("edit.select", "تحديد الكل")
+                .text("font.launcher", "خيارات الخط")
+                .text("view.launcher", "خيارات العرض"),
+            Self::Hebrew => RibbonResources::new("he-IL")
+                .tab_list_name("כרטיסיות רצועת הכלים")
+                .text("tab.home", "בית")
+                .text("tab.view", "תצוגה")
+                .text("group.font", "גופן")
+                .text("group.favorites", "מועדפים")
+                .text("group.clipboard", "לוח")
+                .text("group.editing", "עריכה")
+                .text("group.view", "תצוגה")
+                .text("commands.bold", "מודגש")
+                .text("edit.paint", "מברשת עיצוב")
+                .text("edit.cut", "גזור")
+                .text("edit.copy", "העתק")
+                .text("edit.paste", "הדבק")
+                .text("edit.find", "חפש")
+                .text("edit.replace", "החלף")
+                .text("edit.select", "בחר הכל")
+                .text("font.launcher", "אפשרויות גופן")
+                .text("view.launcher", "אפשרויות תצוגה"),
+            Self::Mixed => RibbonResources::new("en-US")
+                .tab_list_name("Ribbon tabs")
+                .text("tab.home", "Home · الرئيسية (12)")
+                .text("tab.view", "View · תצוגה 42")
+                .text("commands.bold", "太字")
+                .text("group.font", "Cafe\u{301}")
+                .text("group.favorites", "Favorites ⭐")
+                .text("edit.paint", "FormatPainterWithAVeryLongUnbrokenLabel")
+                .text("edit.copy", "نسخ (Ctrl+C)")
+                .text("edit.paste", "貼り付け")
+                .text("edit.find", "חיפוש (Ctrl+F)")
+                .text("edit.select", "选择全部")
+                .accessible_name(
+                    Target::Placement("font.launcher".into()),
+                    "More font options · 字体",
+                ),
+        };
+        strings
+            .icon("bold.svg", "editor/bold.svg")
+            .icon("compact-bold.svg", "editor/bold.svg")
+            .icon("paste.svg", "editor/paste.svg")
+            .icon("copy.svg", "editor/copy.svg")
+            .icon("cut.svg", "editor/cut.svg")
+            .icon("brush.svg", "editor/brush.svg")
+    }
+}

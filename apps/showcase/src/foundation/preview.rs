@@ -1,12 +1,12 @@
 //! Temporary M2 consumer. Only the host owns assets, settings and command effects.
-use super::{BOLD, Foundation, PASTE, Setting};
+use super::{BOLD, Foundation, Language, PASTE, Setting};
 use crate::{Page, Showcase, editor};
 use gpui::{App, AssetSource, Context, SharedString, Window, prelude::*};
 use ribbonkit_core::{
     Command, CommandKind, ControlSize, Group, GroupLayout, Launcher, Placement, RibbonSession,
     Target, Update,
 };
-use ribbonkit_gpui::{Ribbon, RibbonOptions, RibbonResources, SelectionChanged};
+use ribbonkit_gpui::{Ribbon, RibbonOptions, SelectionChanged};
 use ribbonkit_themes::Direction;
 use std::borrow::Cow;
 
@@ -33,21 +33,6 @@ impl AssetSource for Assets {
         } else {
             vec![]
         })
-    }
-}
-
-fn resources(indonesian: bool) -> RibbonResources {
-    let assets = RibbonResources::new(if indonesian { "id-ID" } else { "en-US" })
-        .icon("bold.svg", "editor/bold.svg")
-        .icon("compact-bold.svg", "editor/bold.svg")
-        .icon("paste.svg", "editor/paste.svg")
-        .icon("copy.svg", "editor/copy.svg")
-        .icon("cut.svg", "editor/cut.svg")
-        .icon("brush.svg", "editor/brush.svg");
-    if indonesian {
-        assets.text("commands.bold", "Tebal")
-    } else {
-        assets
     }
 }
 
@@ -97,16 +82,34 @@ fn preview_session() -> RibbonSession {
     let mut group = Group::new("group.view", "View");
     group.launcher = Some(more);
     draft.tabs[1].groups.push(group);
+    // Preserve the fixture's explicit keys. This host uses stable IDs as
+    // catalog keys for labels that have no assigned key yet.
+    for command in &mut draft.commands {
+        command
+            .label
+            .localization_key
+            .get_or_insert_with(|| command.id.to_string());
+    }
+    for tab in &mut draft.tabs {
+        tab.label.localization_key = Some(tab.id.to_string());
+        for group in &mut tab.groups {
+            group.label.localization_key = Some(group.id.to_string());
+            if let Some(launcher) = &mut group.launcher {
+                launcher.label.localization_key = Some(launcher.id.to_string());
+            }
+        }
+    }
     RibbonSession::new(draft.build().expect("valid preview fixture"))
 }
 
 impl Showcase {
     pub(crate) fn mount_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = RibbonOptions::try_new("foundation", "Document commands")
+        let language = self.foundation.language;
+        let options = RibbonOptions::try_new("foundation", language.ribbon_name())
             .unwrap()
             .fallback_focus(self.navigation[Page::Foundation as usize].clone())
             .diagnostics(std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
-            .resources(resources(false));
+            .resources(language.resources());
         let host = cx.weak_entity();
         let ribbon = cx.new(|cx| {
             Ribbon::new(
@@ -134,6 +137,14 @@ impl Showcase {
 }
 
 impl Foundation {
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut App) {
+        self.language = language;
+        self.mounted.as_ref().unwrap().update(cx, |r, cx| {
+            r.set_name(language.ribbon_name(), cx).unwrap();
+            r.set_resources(language.resources(), window, cx);
+        });
+    }
+
     pub(crate) fn diagnostics(&self, cx: &App) -> Option<ribbonkit_gpui::RibbonDiagnostics> {
         self.mounted.as_ref()?.read(cx).diagnostics()
     }
@@ -153,9 +164,22 @@ impl Foundation {
         let Some(ribbon) = &self.mounted else {
             return self.demo.toggle(option);
         };
+        if matches!(option, Setting::Language) {
+            self.set_language(self.language.next(), window, cx);
+            return true;
+        }
         ribbon.update(cx, |r, cx| {
             let bold = Target::Command("format.bold".into());
             let update = match option {
+                Setting::LockHome | Setting::LockClipboard => {
+                    let target = if matches!(option, Setting::LockHome) {
+                        Target::Tab("tab.home".into())
+                    } else {
+                        Target::Group("group.clipboard".into())
+                    };
+                    let enabled = r.session().state(&target).unwrap().enabled;
+                    Update::Enabled(target, !enabled)
+                }
                 Setting::Disable => {
                     Update::Enabled(bold.clone(), !r.session().state(&bold).unwrap().enabled)
                 }
@@ -179,9 +203,6 @@ impl Foundation {
                 _ => {
                     self.demo.toggle(option);
                     match option {
-                        Setting::Language => {
-                            r.set_resources(resources(self.demo.indonesian), window, cx)
-                        }
                         Setting::Direction => r.set_direction(
                             if self.demo.rtl {
                                 Direction::Rtl
@@ -201,7 +222,7 @@ impl Foundation {
 
     #[cfg(feature = "visual-tests")]
     pub(crate) fn capture_narrow(&mut self, window: &mut Window, cx: &mut App) {
-        self.capture_preview(false, false, window, cx);
+        self.capture_preview(false, false, "light", window, cx);
         self.toggle(Setting::Narrow, window, cx);
         self.toggle(Setting::Check, window, cx);
     }
@@ -211,14 +232,22 @@ impl Foundation {
         &mut self,
         dark: bool,
         touch: bool,
+        scene: &str,
         window: &mut Window,
         cx: &mut App,
     ) {
         self.set_dark(dark, window, cx);
+        let language = match scene {
+            "arabic-rtl" => Language::Arabic,
+            "hebrew-rtl" => Language::Hebrew,
+            "mixed-ltr" => Language::Mixed,
+            _ if dark => Language::Indonesian,
+            _ => Language::English,
+        };
+        self.set_language(language, window, cx);
         for (option, expected) in [
             (Setting::Touch, touch),
-            (Setting::Language, dark),
-            (Setting::Direction, dark),
+            (Setting::Direction, scene.ends_with("-rtl")),
             (Setting::Check, dark),
             (Setting::Disable, dark && !touch),
             (Setting::Accent, dark && !touch),

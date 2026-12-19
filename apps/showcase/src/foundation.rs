@@ -2,6 +2,7 @@
 //! sample buttons. Adaptive group layout and reusable presenters come later.
 mod accessible;
 mod demo;
+mod languages;
 mod preview;
 use crate::{Page, Palette, Showcase, eyebrow};
 use accessible::Control;
@@ -10,6 +11,7 @@ use gpui::{
     App, Context, Div, FocusHandle, FontWeight, Rgba, Role, SharedString, Stateful, Toggled,
     Window, div, prelude::*, px, rgb, svg, transparent_black,
 };
+use languages::Language;
 pub(crate) use preview::Assets;
 use ribbonkit_core::{Group, Input, PlacementId, PlacementRef, Tab, Target};
 use ribbonkit_themes::{ButtonState, ControlSize, Rgb};
@@ -29,6 +31,7 @@ fn toggle(value: bool) -> Toggled {
 pub(super) struct Foundation {
     demo: Demo,
     mounted: Option<gpui::Entity<ribbonkit_gpui::Ribbon>>,
+    language: Language,
     focus: Vec<(Target, FocusHandle)>,
 }
 
@@ -52,6 +55,7 @@ impl Foundation {
             demo,
             focus,
             mounted: None,
+            language: Language::English,
         }
     }
 
@@ -406,10 +410,17 @@ impl Showcase {
     fn option(&self, option: Setting, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let demo = &self.foundation.demo;
         let session = self.foundation.session(cx);
-        let on = demo.selected_for(option, session);
+        let preview_language =
+            self.foundation.mounted.is_some() && matches!(option, Setting::Language);
+        let on = !preview_language && demo.selected_for(option, session);
         let (key, label) = match option {
             Setting::Narrow => ("narrow", "Narrow".into()),
+            Setting::Language if preview_language => {
+                ("language", self.foundation.language.button().to_owned())
+            }
             Setting::Language => ("language", "Bold / Tebal".to_owned()),
+            Setting::LockHome => ("lock-home", "Lock Home".into()),
+            Setting::LockClipboard => ("lock-clipboard", "Lock Clipboard".into()),
             Setting::Direction => ("direction", "RTL".into()),
             Setting::Touch => ("density", "Touch".into()),
             Setting::Accent => ("accent", "Teal accent".into()),
@@ -424,9 +435,10 @@ impl Showcase {
             .accessibility_id(id)
             .role(Role::Button)
             .aria_label(label.clone())
-            .when(!matches!(option, Setting::TabVisibility), |b| {
-                b.aria_toggled(toggle(on))
-            })
+            .when(
+                !preview_language && !matches!(option, Setting::TabVisibility),
+                |b| b.aria_toggled(toggle(on)),
+            )
             .focusable()
             .tab_stop(true)
             .cursor_pointer()
@@ -469,6 +481,10 @@ impl Showcase {
             1 => "1 execution".to_owned(),
             n => format!("{n} executions"),
         };
+        let mut result = format!("{summary}, last activation {last}, checked {checked}");
+        if preview {
+            result.push_str(&format!(", clicks {}", demo.log.clicks));
+        }
         let row_label = if preview && m.minimum_target() > 0. {
             "Min row"
         } else {
@@ -537,6 +553,9 @@ impl Showcase {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .when(preview, |buttons| {
+                                buttons.child(self.option(LockHome, p, cx))
+                            })
                             .child(self.option(Language, p, cx))
                             .child(self.option(Direction, p, cx)),
                     ),
@@ -547,9 +566,7 @@ impl Showcase {
                     .id("result")
                     .accessibility_id("foundation.result")
                     .role(Role::Label)
-                    .aria_value(format!(
-                        "{summary}, last activation {last}, checked {checked}"
-                    ))
+                    .aria_value(result)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -595,7 +612,10 @@ impl Showcase {
                         row("HOST", [Disable, Check, TabVisibility])
                             .when(preview, |r| r.child(self.option(Narrow, p, cx))),
                     )
-                    .child(row("OFFICE 2024", [Accent, Title, Touch])),
+                    .child(
+                        row("OFFICE 2024", [Accent, Title, Touch])
+                            .when(preview, |r| r.child(self.option(LockClipboard, p, cx))),
+                    ),
             )
             .child(
                 div()

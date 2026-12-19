@@ -18,6 +18,8 @@ Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text 
 
 The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See [M2-D input and focus](docs/m2.md#m2-d-input-and-focus) for host shortcuts and capture limitations.
 
+Pass the language tag to `RibbonResources::new`. Use `tab_list_name` for the strip, `text` for label keys and `accessible_name` for an explicit spoken name. Call `set_resources` and `set_name` on a live mount to change language. Set the layout direction independently. See the [host catalogs](apps/showcase/src/foundation/languages.rs) and [M2-E Windows checks](docs/m2.md#m2-e-accessibility-and-language).
+
 ## Resolve Office 2024 appearance
 
 Keep one [Office2024](crates/ribbonkit-themes/src/lib.rs) settings value per ribbon. Call `resolve()` when the mode, accent, title coloring or density changes. The result provides [color roles and button layers](crates/ribbonkit-themes/src/colors.rs) and [logical measurements](crates/ribbonkit-themes/src/metrics.rs). Leave the accent at `None` for WPF's automatic selection colors. An explicit RGB value also overrides the selected tab text in dark mode.
@@ -83,7 +85,9 @@ Focus **Home** and use Left or Right to change tabs. Press Down to enter the com
 
 On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
 
-Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Switch **Bold / Tebal**, **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band.
+Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Try **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band.
+
+In the M2 preview, press **Language · EN** repeatedly to cycle through Indonesian, Arabic, Hebrew, mixed scripts and English. Turn on **RTL** separately to mirror the controls. **Lock Clipboard** disables the group. **Lock Home** disables the entire tab while preserving its selection and checked state. The default M1 diagnostic retains **Bold / Tebal**.
 
 ## Verify
 
@@ -100,17 +104,19 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL. Append `--m2-preview` to capture the reusable controls under `artifacts/m2-preview`. The 20 images cover four combinations of appearance, density and direction at four scales, plus four narrow pointer states at 125%.
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL. Append `--m2-preview` to capture the reusable controls under `artifacts/m2-preview`. The 32 images cover seven combinations of language, appearance, density and direction at four scales, plus four narrow pointer states at 125%.
 
 On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It closes the test window when finished.
 
 ```powershell
+.\scripts\Use-Workspace.ps1
 cargo build --locked -p showcase
 .\scripts\Test-Foundation.ps1
 .\scripts\Test-Foundation.ps1 -M2Preview -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
+.\scripts\Test-Foundation.ps1 -Accessibility -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 ```
 
-Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer.
+Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. The separate `-Accessibility` audit opens the preview, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
 
 ## Measure integrated graphics
 

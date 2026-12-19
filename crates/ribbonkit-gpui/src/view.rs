@@ -58,7 +58,7 @@ impl Ribbon {
         let enabled = handle.is_some();
         let mut button = self
             .place(bounds, parent)
-            .id(node.id.clone())
+            .id(node.element.clone())
             .accessibility_id(node.id.clone())
             .role(role)
             .aria_label(node.name.clone())
@@ -88,17 +88,17 @@ impl Ribbon {
                 target.clone(),
                 cx,
             );
+        } else {
+            // Absorb an in-flight Click after disable. GPUI would otherwise
+            // synthesize a pointer click at the center of the unclipped box.
+            // Control clears advertised actions on disabled nodes.
+            button = button.on_a11y_action(gpui::accesskit::Action::Click, |_, _, _| {});
         }
-        Control {
-            clip: Some(if role == Role::Tab {
-                self.strip.clone()
-            } else {
-                self.body.clone()
-            }),
-            button,
-            enabled,
-            required: false,
-        }
+        Control::new(button, enabled).clipped(if role == Role::Tab {
+            &self.strip
+        } else {
+            &self.body
+        })
     }
 
     // An overlay follows the visible chrome, never changing layout or hit bounds.
@@ -134,15 +134,24 @@ impl Ribbon {
         leaf
     }
 
-    fn header(&self, header: &HeaderBox, parent: Rect, cx: &Context<Self>) -> Control {
+    fn header(
+        &self,
+        index: usize,
+        header: &HeaderBox,
+        parent: Rect,
+        cx: &Context<Self>,
+    ) -> Control {
         let key = Target::Tab(header.id.clone());
         let node = &self.view.nodes[&key];
         let theme = &self.options.theme;
         let colors = theme.colors();
         let mut leaf = self.leaf(&key, header.target, parent, cx);
-        leaf.button =
-            leaf.button
-                .child(self.label(node, header.label, header.target, theme.metrics().font));
+        leaf.button = leaf
+            .button
+            // AccessKit uses a zero-based child index and reads the total
+            // from the parent. Its Windows adapter exposes one-based positions.
+            .aria_position_in_set(index)
+            .child(self.label(node, header.label, header.target, theme.metrics().font));
         if self.session.selected_tab() == Some(&header.id) {
             let marker = self.view.layout.marker.unwrap();
             leaf.button = leaf.button.child(
@@ -300,12 +309,7 @@ impl Ribbon {
             .when_some(group.launcher.as_ref(), |g, l| {
                 g.child(self.launcher(l, group.bounds, cx))
             });
-        Control {
-            clip: Some(self.body.clone()),
-            button,
-            enabled,
-            required: false,
-        }
+        Control::new(button, enabled).clipped(&self.body)
     }
 
     // Paint underneath both viewports. The shadow can cross the seam at
@@ -392,15 +396,13 @@ impl Ribbon {
                         .bg(ink(colors.group_separator)),
                 );
         }
-        Control {
-            clip: None,
-            button: button.child(
+        Control::new(
+            button.child(
                 self.body
                     .viewport(content, frame.row, parent, reveal, self, cx),
             ),
             enabled,
-            required: false,
-        }
+        )
     }
 }
 
@@ -437,12 +439,18 @@ impl Render for Ribbon {
             layout
                 .headers
                 .iter()
-                .map(|h| self.header(h, frame.strip, cx)),
+                .enumerate()
+                .map(|(i, h)| self.header(i, h, frame.strip, cx)),
         );
         let strip: Stateful<Div> = div()
             .id(options.ids.strip.clone())
             .accessibility_id(options.ids.strip.clone())
             .role(Role::TabList)
+            .aria_orientation(gpui::accesskit::Orientation::Horizontal)
+            .aria_size_of_set(layout.headers.len())
+            .when_some(options.resources.tab_list_name.clone(), |list, name| {
+                list.aria_label(name)
+            })
             .relative()
             .flex_none()
             .w_full()
@@ -452,7 +460,9 @@ impl Render for Ribbon {
                 self.strip
                     .viewport(content, frame.strip, parent, reveal, self, cx),
             );
-        div()
+        let mut strip = Control::new(strip, true);
+        strip.required = layout.marker.is_some();
+        let root = div()
             .id(options.ids.root.clone())
             .accessibility_id(options.ids.root.clone())
             .role(Role::Pane)
@@ -502,14 +512,12 @@ impl Render for Ribbon {
             .when(self.view.panel.is_some(), |root| {
                 root.child(self.body_card(frame.card))
             })
-            .child(Control {
-                clip: None,
-                button: strip,
-                enabled: true,
-                required: layout.marker.is_some(),
-            })
+            .child(strip)
             .when_some(self.view.panel.as_ref(), |root, id| {
                 root.child(self.panel(id, focused.as_ref(), cx))
-            })
+            });
+        let mut root = Control::new(root, true);
+        root.language = options.resources.language();
+        root
     }
 }

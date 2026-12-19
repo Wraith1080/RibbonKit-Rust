@@ -94,6 +94,15 @@ impl State {
 }
 
 impl Scroll {
+    #[cfg(test)]
+    pub fn offset(&self) -> f32 {
+        self.0.borrow().offset
+    }
+
+    pub fn request_reveal(&self) {
+        self.0.borrow_mut().reveal = None;
+    }
+
     pub fn reset(&self) {
         let mut state = self.0.borrow_mut();
         state.offset = 0.;

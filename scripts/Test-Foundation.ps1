@@ -4,11 +4,23 @@
 param(
     [ValidateSet('debug','release')][string]$Profile = 'debug',
     [string]$ExpectedAdapter,
-    [switch]$M2Preview
+    [switch]$M2Preview,
+    [switch]$Accessibility
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+if ($Accessibility) {
+    $M2Preview = $true
+    if (-not ('FoundationEvents' -as [type])) {
+        Add-Type -AssemblyName WindowsBase
+        $refs = [AppDomain]::CurrentDomain.GetAssemblies() |
+            Where-Object { $_.GetName().Name -in 'UIAutomationClient','UIAutomationTypes','WindowsBase' } |
+            ForEach-Object { $_.Location }
+        if ($PSVersionTable.PSEdition -eq 'Core') { $refs += @('System.Collections','System.Threading') }
+        Add-Type -Path (Join-Path $PSScriptRoot 'FoundationEvents.cs') -ReferencedAssemblies $refs
+    }
+}
 if (-not ('RibbonKitTestWindow' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -43,7 +55,9 @@ function Find-FoundationNode([string]$Id) {
         $property = [Windows.Automation.AutomationElement]::NameProperty
         $value = $Id
     } elseif ($M2Preview) {
-        if ($Id -like 'tab.*') {
+        if ($Id -like 'panel.*') {
+            $value = "rk/foundation/panel/tab.$($Id.Substring(6))"
+        } elseif ($Id -like 'tab.*') {
             $value = "rk/foundation/tab/$Id"
         } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
             $value = "rk/foundation/placement/$Id"
@@ -124,6 +138,7 @@ function Send-FoundationClick([string]$Id, [double]$HorizontalFraction = 0.5) {
 function Assert-FoundationState([int]$Count, [string]$Last, [bool]$Checked, [bool]$Enabled = $true) {
     $noun = if ($Count -eq 1) { 'execution' } else { 'executions' }
     $expected = "$Count $noun, last activation $Last, checked $Checked"
+    if ($M2Preview) { $expected += ", clicks $($Count + $extraClicks)" }
     Wait-FoundationState $expected {
         if ((Find-FoundationNode result).Current.Name -ne $expected) { return $false }
         foreach ($id in 'bold.primary', 'bold.favorite') {
@@ -278,28 +293,9 @@ function Assert-PreviewInput {
     Write-Output 'Header navigation, columns, launcher, Escape, held Space and drag cancellation verified'
 }
 
-$exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
-$info = [Diagnostics.ProcessStartInfo]::new($exe)
-if ($M2Preview) { $info.Arguments = '--m2-preview' }
-$info.UseShellExecute = $false
-$info.RedirectStandardOutput = $true
-$info.CreateNoWindow = $true
-$app = [Diagnostics.Process]::Start($info)
-$output = $app.StandardOutput.ReadToEndAsync()
-$oldDpi = [RibbonKitTestWindow]::SetThreadDpiAwarenessContext(-4)
-try {
-    Wait-FoundationState 'showcase window' {
-        $app.Refresh()
-        $app.MainWindowHandle -ne 0
-    }
-    $hwnd = $app.MainWindowHandle
-    # A HWND may be available before its accessibility provider is connected.
-    Wait-FoundationState 'Foundations navigation' {
-        $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
-        $null -ne (Find-FoundationNode Foundations)
-    }
-    $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+function Test-FoundationInput {
     Invoke-FoundationControl Foundations
+    $extraClicks = 0
     $boldName = 'Bold'
     Assert-FoundationState 0 None $false
     if ($M2Preview) { Assert-PreviewControls }
@@ -375,8 +371,9 @@ try {
         Invoke-FoundationControl tab.view
         Assert-PreviewSelection tab.view
         Invoke-FoundationControl view.launcher
+        $extraClicks++
         Wait-FoundationState 'event-only launcher click with no execution' {
-            (Find-FoundationNode result).Current.Name -eq '8 executions, last activation view.launcher, checked False'
+            (Find-FoundationNode result).Current.Name -eq '8 executions, last activation view.launcher, checked False, clicks 9'
         }
         Invoke-FoundationControl tab.home
         Assert-PreviewSelection tab.home
@@ -386,6 +383,39 @@ try {
     } else {
         Assert-FoundationState 7 bold.favorite $false
     }
+}
+
+$exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
+$info = [Diagnostics.ProcessStartInfo]::new($exe)
+if ($M2Preview) { $info.Arguments = '--m2-preview' }
+$info.UseShellExecute = $false
+$info.RedirectStandardOutput = $true
+$info.CreateNoWindow = $true
+$app = [Diagnostics.Process]::Start($info)
+$output = $app.StandardOutput.ReadToEndAsync()
+$oldDpi = [RibbonKitTestWindow]::SetThreadDpiAwarenessContext(-4)
+try {
+    Wait-FoundationState 'showcase window' {
+        $app.Refresh()
+        $app.MainWindowHandle -ne 0
+    }
+    $hwnd = $app.MainWindowHandle
+    if ($Accessibility) {
+        # Enter the already running preview through the keyboard before
+        # making our first UIA call. No activation via an automation pattern.
+        Start-Sleep -Milliseconds 800
+        foreach ($step in 1..5) { Send-ShowcaseKey 9 }
+        Send-ShowcaseKey 13
+        Start-Sleep -Milliseconds 700
+    }
+    Wait-FoundationState 'showcase automation provider' {
+        $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        if ($Accessibility) { $null -ne (Find-FoundationNode root) }
+        else { $null -ne (Find-FoundationNode Foundations) }
+    }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    else { Test-FoundationInput }
 
     [void]$app.CloseMainWindow()
     if (!$app.WaitForExit(5000) -or $app.ExitCode -ne 0) { throw 'Showcase failed to close normally' }

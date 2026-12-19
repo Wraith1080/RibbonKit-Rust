@@ -12,6 +12,8 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 pub(super) enum Setting {
     Narrow,
     Language,
+    LockHome,
+    LockClipboard,
     Direction,
     Accent,
     Title,
@@ -108,6 +110,15 @@ impl Demo {
         match option {
             Setting::Narrow => self.narrow,
             Setting::Language => self.indonesian,
+            Setting::LockHome => {
+                !session
+                    .state(&Target::Tab("tab.home".into()))
+                    .unwrap()
+                    .enabled
+            }
+            Setting::LockClipboard => session
+                .state(&Target::Group("group.clipboard".into()))
+                .is_ok_and(|s| !s.enabled),
             Setting::Direction => self.rtl,
             Setting::Accent => self.settings.accent.is_some(),
             Setting::Title => self.settings.colored_title,
@@ -133,6 +144,7 @@ impl Demo {
         match option {
             Setting::Narrow => self.narrow = next,
             Setting::Language => self.indonesian = next,
+            Setting::LockHome | Setting::LockClipboard => return false,
             Setting::Direction => self.rtl = next,
             Setting::Disable => {
                 return self
@@ -180,6 +192,7 @@ impl Demo {
 #[derive(Default)]
 pub(super) struct ActionLog {
     pub last: Option<String>,
+    pub clicks: u32,
     pub executions: u32,
 }
 
@@ -198,6 +211,7 @@ impl CommandHost for Commands<'_> {
     type Binding = CommandId;
 
     fn on_click(&mut self, a: &Activation) {
+        self.log.clicks += 1;
         self.log.last = Some(a.placement.to_string());
     }
 

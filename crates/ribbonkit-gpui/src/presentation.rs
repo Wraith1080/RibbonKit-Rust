@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 pub(super) struct Node {
     pub id: SharedString,
+    pub element: SharedString,
     pub name: SharedString,
     pub display: SharedString,
     pub line_height: f32,
@@ -132,6 +133,7 @@ impl Measurer<'_> {
         let ids = &self.options.ids;
         let mut source = target.clone();
         let mut icon = None;
+        let mut binding = None;
         let id = match target {
             Target::Placement(id) => {
                 let route = self.session.definition().resolve(id).unwrap();
@@ -139,6 +141,9 @@ impl Measurer<'_> {
                     source = Target::Command(item.command.clone());
                     icon = self.icons.resolve(item).cloned();
                 }
+                binding = route
+                    .command
+                    .map(|c| (c, matches!(route.placement, PlacementRef::Launcher(_))));
                 ids.node("placement", id.as_str())
             }
             Target::Group(id) => ids.node("group", id.as_str()),
@@ -146,6 +151,14 @@ impl Measurer<'_> {
             Target::Command(_) => unreachable!("sources have no view"),
         };
         let (mut display, name) = self.options.resources.label(&source, label);
+        // A queued request for a previous binding must not reach the new
+        // command. Retire its GPUI provider but keep the public AutomationId.
+        let element = if let Some((command, launcher)) = binding {
+            let kind = if launcher { "launcher" } else { "item" };
+            format!("{id}/{kind}/{:?}/{}", command.kind, command.id).into()
+        } else {
+            id.clone()
+        };
         // GPUI's single-line shaper rejects hard breaks. Keep the full UIA name.
         if display.contains(['\n', '\r']) {
             display = display.replace(['\n', '\r'], " ").into();
@@ -154,6 +167,7 @@ impl Measurer<'_> {
             target.clone(),
             Node {
                 id,
+                element,
                 name,
                 display,
                 line_height: 0.,

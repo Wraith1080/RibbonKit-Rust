@@ -162,6 +162,25 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 
 All three recorded zero projection rebuilds, intrinsic requests, misses and viewport arrangements. Each retained 15 measurement entries and 13 focus handles. Trial 2 kept its starting working set and private memory through the process sample. The other two dropped by roughly 8 MiB. These short, independent runs do not establish long-term retention or the cost of repeated interaction. Matched active and resize comparisons remain scheduled for [M2-G](m2.md#integrated-gpu-acceptance).
 
+## M2-E preview idle check
+
+On 19 December 2026 the M2-E worktree based on `488f860` ran on the ThinkPad P14s Gen 6 on AC at 125%. Each ordinary release process reported Intel(R) Graphics, driver 32.0.101.8804 and `gpu_software=false`. The executable's SHA-256 was `D0A8E8FA4CF81E85DB061E34E3BF16C6A8735838AE21DE0479032C5D298510EF`.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -Workload foundation -ExpectedAdapter 'Intel(R) Graphics' -M2Preview -RunName m2e-preview-01 -Repeat 3
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+```
+
+| Trial | Observation (s) | Root renders | Ribbon renders | Sample time (s) | Process CPU | Working set (MiB) | Private (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.006 | 0 | 0 | 5.019 | 0.019% | 100.0 | 68.0 |
+| 2 | 6.010 | 0 | 0 | 5.008 | 0.039% | 99.9 | 68.0 |
+| 3 | 6.009 | 0 | 0 | 5.012 | 0.000% | 99.8 | 67.9 |
+
+Each sample retained 15 measurement entries and 13 focus handles. All three recorded zero projection rebuilds, intrinsic requests, misses and viewport arrangements. Starting working sets were 108.2–109.0 MiB and private memory was 76.3–77.5 MiB. These short idle samples ran separately from the [UI Automation client](m2.md#m2-e-verification). They do not measure repeated language changes or assistive technology overhead. Matched active and resize comparisons remain in [M2-G](m2.md#integrated-gpu-acceptance).
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

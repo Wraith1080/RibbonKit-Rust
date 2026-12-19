@@ -46,6 +46,28 @@ impl Route {
         !r.suspended && self.generation == r.generation && r.handles.contains_key(&self.target)
     }
 
+    fn request_focus(&self, window: &mut Window, cx: &mut App) {
+        let _ = self.ribbon.update(cx, |r, cx| {
+            if !self.live(r) {
+                return;
+            }
+            // SetFocus can repeat after a manual pan. GPUI short-circuits
+            // focus on an already focused handle, so request reveal explicitly.
+            if matches!(self.target, Target::Tab(_)) {
+                r.header_anchor = Default::default();
+                r.strip.request_reveal();
+            } else {
+                r.body.request_reveal();
+            }
+            let handle = &r.handles[&self.target];
+            if handle.is_focused(window) {
+                cx.notify();
+            } else {
+                window.focus(handle, cx);
+            }
+        });
+    }
+
     fn arm(&self, r: &mut Ribbon, button: Press, window: &mut Window, cx: &mut Context<Ribbon>) {
         let handle = &r.handles[&self.target];
         let owner = window.window_handle();
@@ -165,6 +187,7 @@ impl Ribbon {
         let mouse = route.clone();
         let key = route.clone();
         let click = route.clone();
+        let focus = route.clone();
         element
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -194,6 +217,9 @@ impl Ribbon {
                     ClickEvent::Touch(_) => None,
                 };
                 click.commit(press, window, cx);
+            })
+            .on_a11y_action(Action::Focus, move |_, window, cx| {
+                focus.request_focus(window, cx)
             })
             .on_a11y_action(Action::Click, move |_, window, cx| {
                 route.commit(None, window, cx)
@@ -241,5 +267,113 @@ fn cancel_if_armed(ribbon: &WeakEntity<Ribbon>, cx: &mut App, mouse_only: bool) 
             .is_some_and(|a| !mouse_only || a.button == Press::Mouse)
     {
         entity.update(cx, |r, cx| r.cancel_press(cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RibbonOptions;
+    use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+    use ribbonkit_core::{Command, CommandKind, Group, Placement, RibbonDraft, RibbonSession, Tab};
+    use std::cell::Cell;
+
+    #[test]
+    fn accessible_requests_reveal_again_cancel_pending_input_and_reject_stale_routes() {
+        let mut app = TestAppContext::single();
+        let clicks = Rc::new(Cell::new(0));
+        let sink = clicks.clone();
+        let (ribbon, cx) = app.add_window_view(|w, cx| {
+            let mut group = Group::new("group", "Commands");
+            group.items = (0..6)
+                .map(|i| Placement::new(format!("item{i}"), "copy"))
+                .collect();
+            let mut tab = Tab::new("home", "Home");
+            tab.groups.push(group);
+            let def = RibbonDraft {
+                tabs: vec![tab, Tab::new("view", "View")],
+                commands: vec![Command::new("copy", "Copy", CommandKind::Action)],
+            }
+            .build()
+            .unwrap();
+            Ribbon::new(
+                RibbonSession::new(def),
+                RibbonOptions::try_new("test", "Commands").unwrap(),
+                w,
+                cx,
+                move |_, _, _| sink.set(sink.get() + 1),
+            )
+        });
+        cx.simulate_resize(size(px(140.), px(240.)));
+        cx.run_until_parked();
+        let (route, hit) = cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let r = ribbon.read(a);
+            let item = &r.view.layout.groups[0].items[0];
+            (
+                Route {
+                    ribbon: ribbon.downgrade(),
+                    generation: r.generation,
+                    target: Target::Placement(item.id.clone()),
+                },
+                point(
+                    px(item.target.start + item.target.width / 2.),
+                    px(item.target.top + item.target.height / 2.),
+                ),
+            )
+        });
+        cx.update(|w, a| route.request_focus(w, a));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: hit,
+            delta: ScrollDelta::Pixels(point(px(-500.), px(0.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            let r = ribbon.read(a);
+            assert!(r.body.offset() > f32::from(hit.x));
+            assert!(r.handles[&route.target].is_focused(w));
+        });
+        cx.update(|w, a| route.request_focus(w, a));
+        cx.run_until_parked();
+        cx.update(|_, a| {
+            let r = ribbon.read(a);
+            // Minimal reveal can leave the group's leading margin offscreen.
+            let layout = &r.view.layout;
+            let row = r
+                .options
+                .theme
+                .metrics()
+                .frame(layout, layout.body.width)
+                .row;
+            assert_eq!(
+                r.body.offset(),
+                layout.groups[0].items[0].target.start - row.start
+            );
+        });
+        cx.simulate_mouse_down(hit, MouseButton::Left, Default::default());
+        cx.update(|w, a| {
+            assert!(
+                ribbon
+                    .read(a)
+                    .press
+                    .as_ref()
+                    .is_some_and(|p| p.target == route.target)
+            );
+            route.commit(None, w, a);
+        });
+        cx.simulate_mouse_up(hit, MouseButton::Left, Default::default());
+        assert_eq!(clicks.get(), 1);
+        cx.update(|w, a| {
+            ribbon.update(a, |r, cx| {
+                r.select_tab("view".into(), w, cx).unwrap();
+                r.select_tab("home".into(), w, cx).unwrap();
+            });
+            route.request_focus(w, a);
+            route.commit(None, w, a);
+            assert!(!ribbon.read(a).handles[&route.target].is_focused(w));
+        });
+        assert_eq!(clicks.get(), 1);
     }
 }
