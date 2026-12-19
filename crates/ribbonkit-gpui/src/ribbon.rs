@@ -1,5 +1,8 @@
 use crate::{
-    OptionsError, RibbonOptions, RibbonResources, presentation::Presentation, resources::Icons,
+    OptionsError, RibbonOptions, RibbonResources,
+    presentation::{Presentation, TextCache},
+    resources::Icons,
+    viewport::{HeaderAnchor, Scroll},
 };
 use gpui::{App, Context, EventEmitter, FocusHandle, SharedString, Window};
 use ribbonkit_core::{
@@ -16,6 +19,19 @@ pub struct SelectionChanged {
 
 pub(super) type Sink = Rc<dyn Fn(Activation, &mut Window, &mut App)>;
 
+/// Cumulative counters for this mount, with current cache and focus handle counts.
+/// An arrangement is one prepaint of the strip or body viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RibbonDiagnostics {
+    pub renders: u64,
+    pub projections: u64,
+    pub requests: u64,
+    pub misses: u64,
+    pub arrangements: u64,
+    pub entries: usize,
+    pub handles: usize,
+}
+
 /// Mount once per ribbon, then compose the retained entity in the host's render tree.
 /// Capture the editor weakly in the activation sink. Delivery occurs synchronously
 /// outside the ribbon update, so the host can immediately write back to this view.
@@ -24,6 +40,11 @@ pub struct Ribbon {
     pub(super) options: RibbonOptions,
     icons: Icons,
     pub(super) view: Presentation,
+    pub(super) cache: TextCache,
+    pub(super) strip: Scroll,
+    pub(super) header_anchor: HeaderAnchor,
+    pub(super) body: Scroll,
+    pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
     entry: Option<Target>,
     pub(super) suspended: bool,
@@ -43,12 +64,18 @@ impl Ribbon {
         sink: impl Fn(Activation, &mut Window, &mut App) + 'static,
     ) -> Self {
         let icons = options.resources.validate_icons(cx);
-        let view = Presentation::new(&session, &options, &icons, window);
+        let mut cache = TextCache::new(options.diagnostics);
+        let view = Presentation::new(&session, &options, &icons, window, &mut cache);
         let mut this = Self {
             session,
             options,
             icons,
             view,
+            cache,
+            strip: Scroll::default(),
+            header_anchor: HeaderAnchor::default(),
+            body: Scroll::default(),
+            keyboard_focus: None,
             handles: HashMap::new(),
             entry: None,
             suspended: false,
@@ -57,9 +84,9 @@ impl Ribbon {
             sink: Rc::new(sink),
         };
         this.reconcile_focus(window, cx);
-        cx.observe_window_activation(window, |this, w, _| {
-            if !w.is_window_active() {
-                this.press = None;
+        cx.observe_window_activation(window, |this, w, cx| {
+            if !w.is_window_active() && this.press.take().is_some() {
+                cx.notify();
             }
         })
         .detach();
@@ -68,6 +95,15 @@ impl Ribbon {
 
     pub fn session(&self) -> &RibbonSession {
         &self.session
+    }
+
+    /// Available when enabled through [`RibbonOptions::diagnostics`].
+    pub fn diagnostics(&self) -> Option<RibbonDiagnostics> {
+        self.cache.stats.map(|stats| RibbonDiagnostics {
+            arrangements: self.strip.arrangements() + self.body.arrangements(),
+            handles: self.handles.len(),
+            ..stats
+        })
     }
 
     pub fn apply(
@@ -120,12 +156,14 @@ impl Ribbon {
     ) {
         let previous = self.session.selected_tab().cloned();
         self.session.replace_definition(definition);
+        self.cache.prune(&self.session);
         self.refresh(window, cx);
         self.notify(previous, cx);
     }
 
     fn notify(&self, previous: Option<TabId>, cx: &mut Context<Self>) {
         if self.session.selected_tab() != previous.as_ref() {
+            self.body.reset();
             cx.emit(SelectionChanged {
                 previous,
                 current: self.session.selected_tab().cloned(),
@@ -155,7 +193,12 @@ impl Ribbon {
         if self.options.resources == resources {
             return;
         }
-        self.icons = resources.validate_icons(cx);
+        if !self.options.resources.same_icons(&resources) {
+            self.icons = resources.validate_icons(cx);
+        }
+        if self.options.resources.locale() != resources.locale() {
+            self.cache.clear();
+        }
         self.options.resources = resources;
         self.refresh(window, cx);
         cx.notify();
@@ -222,13 +265,26 @@ impl Ribbon {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.view = Presentation::new(&self.session, &self.options, &self.icons, window);
+        self.project(window);
         self.reconcile_focus(window, cx);
+    }
+
+    fn project(&mut self, window: &Window) {
+        if self.view.scale != window.scale_factor() {
+            self.cache.clear();
+        }
+        self.view = Presentation::new(
+            &self.session,
+            &self.options,
+            &self.icons,
+            window,
+            &mut self.cache,
+        );
     }
 
     pub(super) fn update_scale(&mut self, window: &Window) {
         if self.view.scale != window.scale_factor() {
-            self.view = Presentation::new(&self.session, &self.options, &self.icons, window);
+            self.project(window);
             self.invalidate_input();
         }
     }

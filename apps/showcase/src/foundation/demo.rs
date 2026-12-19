@@ -10,6 +10,7 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Setting {
+    Narrow,
     Language,
     Direction,
     Accent,
@@ -24,6 +25,7 @@ pub(super) struct Demo {
     pub session: RibbonSession,
     pub theme: Theme,
     pub rtl: bool,
+    pub narrow: bool,
     pub indonesian: bool,
     pub log: ActionLog,
     settings: Office2024,
@@ -47,6 +49,7 @@ impl Default for Demo {
             theme: settings.resolve(),
             settings,
             rtl: false,
+            narrow: false,
             indonesian: false,
             hidden: None,
             bold: "format.bold".into(),
@@ -103,6 +106,7 @@ impl Demo {
 
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
+            Setting::Narrow => self.narrow,
             Setting::Language => self.indonesian,
             Setting::Direction => self.rtl,
             Setting::Accent => self.settings.accent.is_some(),
@@ -127,6 +131,7 @@ impl Demo {
         let next = !self.selected(option);
         let previous = self.settings;
         match option {
+            Setting::Narrow => self.narrow = next,
             Setting::Language => self.indonesian = next,
             Setting::Direction => self.rtl = next,
             Setting::Disable => {

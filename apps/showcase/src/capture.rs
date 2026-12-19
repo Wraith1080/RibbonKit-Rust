@@ -103,7 +103,14 @@ pub fn run(foundation: bool, m2: bool) {
                 });
                 std::fs::create_dir_all(&out).expect("create capture directory");
                 for percent in [100, 125, 150, 200] {
-                    let scenes: &[(Page, &str)] = if foundation {
+                    let scenes: &[(Page, &str)] = if m2 {
+                        &[
+                            (Page::Foundation, "light-compact-ltr"),
+                            (Page::Foundation, "dark-touch-rtl"),
+                            (Page::Foundation, "light-touch-ltr"),
+                            (Page::Foundation, "dark-compact-rtl"),
+                        ]
+                    } else if foundation {
                         &[
                             (Page::Foundation, "light-compact-ltr"),
                             (Page::Foundation, "dark-touch-rtl"),
@@ -120,9 +127,14 @@ pub fn run(foundation: bool, m2: bool) {
                             .update(cx, |this, window, cx| {
                                 this.page = page;
                                 this.rtl = page == Page::Type;
-                                this.dark = page == Page::Window || name == "dark-touch-rtl";
+                                this.dark = page == Page::Window || name.starts_with("dark-");
                                 if m2 {
-                                    this.foundation.capture_preview(this.dark, window, cx);
+                                    this.foundation.capture_preview(
+                                        this.dark,
+                                        name.contains("-touch-"),
+                                        window,
+                                        cx,
+                                    );
                                 } else if foundation {
                                     this.foundation.capture(this.dark);
                                 }
@@ -152,16 +164,30 @@ pub fn run(foundation: bool, m2: bool) {
                         let content = scene.get_pixel(w - 5, h - 5);
                         assert_eq!((sidebar[3], content[3]), (255, 255));
                         assert_ne!(sidebar, content, "missing layout at {percent}%");
-                        if m2 {
-                            verify_preview(&scene, percent, name == "dark-touch-rtl");
-                        } else if foundation {
-                            verify_foundation(&scene, percent, name == "dark-touch-rtl");
-                        }
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
+                        if m2 {
+                            verify_preview(&scene, percent, name);
+                        } else if foundation {
+                            verify_foundation(&scene, percent, name == "dark-touch-rtl");
+                        }
                         println!("{name} {percent}% {w}x{h}");
                     }
+                }
+                if m2 {
+                    handle
+                        .update(cx, |this, window, cx| {
+                            this.dark = false;
+                            this.foundation.capture_narrow(window, cx);
+                            window.set_scale_factor(1.25);
+                            cx.notify();
+                        })
+                        .expect("set narrow checked scene");
+                    cx.update_window(handle.into(), |_, window, cx| {
+                        check_pointer_layers(window, cx, &out, scene_width, scene_height);
+                    })
+                    .expect("exercise pointer layers");
                 }
                 handle
                     .update(cx, |_, window, _| window.remove_window())
@@ -171,31 +197,102 @@ pub fn run(foundation: bool, m2: bool) {
         });
 }
 
+// Dispatch only to the hidden GPUI window. The stationary Small copy keeps
+// the checked fill while the pointer moves across the Large copy and away.
+fn check_pointer_layers(
+    window: &mut gpui::Window,
+    cx: &mut App,
+    out: &Path,
+    width: u32,
+    height: u32,
+) {
+    use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let position = point(px(415.), px(209.));
+    let outside = point(px(340.), px(209.));
+    let button = MouseButton::Left;
+    let modifiers = Default::default();
+    let hover = MouseMoveEvent {
+        position,
+        modifiers,
+        pressed_button: None,
+    };
+    let down = MouseDownEvent {
+        position,
+        modifiers,
+        button,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let leave = MouseMoveEvent {
+        position: outside,
+        modifiers,
+        pressed_button: Some(button),
+    };
+    let up = MouseUpEvent {
+        position: outside,
+        modifiers,
+        button,
+        click_count: 1,
+    };
+    let check = [0xd9, 0xe1, 0xed, 255];
+    window.draw(cx).clear(cx);
+    for (name, event, expected) in [
+        ("hover", hover.to_platform_input(), [230, 230, 230, 255]),
+        ("pressed", down.to_platform_input(), [218, 218, 218, 255]),
+        ("drag-out", leave.to_platform_input(), check),
+        ("released", up.to_platform_input(), check),
+    ] {
+        window.dispatch_event(event, cx);
+        window.draw(cx).clear(cx);
+        let image = window.render_to_image().expect("read narrow preview");
+        let scaled = |v: u32| (v * 125 + 50) / 100;
+        let scene =
+            image::imageops::crop_imm(&image, 0, 0, scaled(width), scaled(height)).to_image();
+        scene
+            .save(out.join(format!("narrow-{name}-125.png")))
+            .expect("write narrow preview");
+        assert_eq!(
+            scene.get_pixel(scaled(405), scaled(211)).0,
+            expected,
+            "{name} Large"
+        );
+        assert_eq!(
+            scene.get_pixel(scaled(471), scaled(220)).0,
+            check,
+            "{name} Small"
+        );
+        println!("narrow-{name} 125%");
+    }
+}
+
 // Check representative interiors and the presence of tinted SVGs. Avoid
 // exact glyph comparisons across different Windows rasterizers and scales.
-fn verify_preview(scene: &image::RgbaImage, scale: u32, dark: bool) {
+fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
     let at = |x: u32, y: u32| scene.get_pixel(x * scale / 100, y * scale / 100).0;
-    let (x, y, marker, body, icons) = if dark {
-        (
-            712,
-            186,
-            [0x75, 0xb6, 0xe8, 255],
-            [0x20, 0x20, 0x20, 255],
-            [(671, 246), (579, 263), (539, 263)],
-        )
-    } else {
-        (
-            239,
-            174,
-            [0x2b, 0x57, 0x9a, 255],
-            [255; 4],
-            [(257, 208), (314, 222), (341, 222)],
-        )
+    let dark = name.starts_with("dark-");
+    let touch = name.contains("-touch-");
+    let (x, y) = (if dark { 712 } else { 239 }, if touch { 186 } else { 174 });
+    let marker = match (dark, touch) {
+        (true, true) => [0x75, 0xb6, 0xe8, 255],
+        (true, false) => [0, 121, 107, 255],
+        _ => [0x2b, 0x57, 0x9a, 255],
     };
-    assert_eq!(at(430, 236), body);
+    let body = if dark {
+        [0x20, 0x20, 0x20, 255]
+    } else {
+        [255; 4]
+    };
+    // Sample the inset between the fixed card border and the scrollable row.
+    assert_eq!(at(220, 236), body);
+    let icons = match (dark, touch) {
+        (true, true) => [(667, 246), (571, 263), (531, 263), (423, 246)],
+        (false, false) => [(263, 208), (325, 222), (352, 222), (456, 208)],
+        (false, true) => [(288, 246), (384, 263), (424, 263), (532, 246)],
+        (true, false) => [(603, 222), (499, 208), (441, 194), (441, 216)],
+    };
     assert!(
         (y - 4..=y + 4).any(|y| at(x, y) == marker),
-        "preview marker at {scale}%"
+        "preview marker in {name} at {scale}%"
     );
     for (x, y) in icons {
         let ink = (x - 7..=x + 7).any(|x| {
@@ -206,10 +303,24 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, dark: bool) {
         });
         assert!(ink, "missing icon near {x},{y} at {scale}%");
     }
-    if dark {
-        for x in [569, 650] {
+    if dark && touch {
+        for x in [561, 646] {
             assert_eq!(at(x, 250), [0x23, 0x3f, 0x59, 255], "checked at {scale}%");
         }
+    } else if dark {
+        // The disabled checked wash is composited over the body at 40%.
+        let [r, g, b, _] = at(677, 219);
+        assert!(
+            g > b && b > r && g < 55,
+            "disabled teal check at {scale}% ({r},{g},{b})"
+        );
+    } else if touch {
+        // Scan device pixels so a one-pixel contour between logical samples counts.
+        let ring = (252 * scale / 100..=256 * scale / 100).any(|x| {
+            let [r, _, b, _] = scene.get_pixel(x, 272 * scale / 100).0;
+            b.saturating_sub(r) > 50
+        });
+        assert!(ring, "keyboard contour at {scale}%");
     }
 }
 

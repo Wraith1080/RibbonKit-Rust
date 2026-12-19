@@ -1,9 +1,9 @@
 //! Resolve only the visible projection. Keep the current plan across host redraws.
-use crate::{RibbonOptions, resources::Icons};
+use crate::{RibbonDiagnostics, RibbonOptions, resources::Icons};
 use gpui::{SharedString, TextStyle, TruncateFrom, Window, WindowTextSystem, px};
 use ribbonkit_core::{Label, Placement, PlacementRef, RibbonSession, Target};
 use ribbonkit_themes::{
-    Size,
+    Font, Size,
     layout::{Measure, RibbonLayout, TextRequest},
 };
 use std::collections::HashMap;
@@ -15,6 +15,39 @@ pub(super) struct Node {
     pub line_height: f32,
     pub wrapped: bool,
     pub icon: Option<SharedString>,
+}
+
+// A single current variant per measured occurrence. All theme-dependent text
+// inputs arrive as a font and a wrap budget. Never key this by viewport width.
+struct Measurement {
+    text: SharedString,
+    font: Font,
+    wrap: Option<Size>,
+    display: SharedString,
+    line_height: f32,
+    wrapped: bool,
+    extent: Size,
+}
+
+#[derive(Default)]
+pub(super) struct TextCache {
+    entries: HashMap<Target, Measurement>,
+    pub stats: Option<RibbonDiagnostics>,
+}
+
+impl TextCache {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            stats: enabled.then(RibbonDiagnostics::default),
+            ..Self::default()
+        }
+    }
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+    pub fn prune(&mut self, session: &RibbonSession) {
+        self.entries.retain(|key, _| session.state(key).is_ok());
+    }
 }
 
 pub(super) struct Presentation {
@@ -31,6 +64,7 @@ impl Presentation {
         options: &RibbonOptions,
         icons: &Icons,
         window: &Window,
+        cache: &mut TextCache,
     ) -> Self {
         let mut measurer = Measurer {
             options,
@@ -38,6 +72,7 @@ impl Presentation {
             icons,
             text: window.text_system(),
             nodes: HashMap::new(),
+            cache,
         };
         let layout = options
             .theme
@@ -69,6 +104,10 @@ impl Presentation {
                 order.push(target);
             }
         }
+        if let Some(stats) = &mut measurer.cache.stats {
+            stats.projections += 1;
+            stats.entries = measurer.cache.entries.len();
+        }
         Self {
             layout,
             scale: window.scale_factor(),
@@ -85,6 +124,7 @@ struct Measurer<'a> {
     icons: &'a Icons,
     text: &'a WindowTextSystem,
     nodes: HashMap<Target, Node>,
+    cache: &'a mut TextCache,
 }
 
 impl Measurer<'_> {
@@ -132,51 +172,82 @@ impl Measure for Measurer<'_> {
     fn text(&mut self, request: TextRequest<'_>) -> Size {
         self.insert(request.target, request.label);
         let node = self.nodes.get_mut(request.target).unwrap();
-        let size = px(request.font.size);
-        let style = TextStyle {
-            font_family: request.font.family.into(),
-            ..Default::default()
-        };
-        let runs = [style.to_run(node.display.len())];
-        let line = self
-            .text
-            .shape_line(node.display.clone(), size, &runs, None);
-        let height = (f32::from(line.ascent) + f32::from(line.descent).abs())
-            .max(request.font.size)
-            .ceil();
-        node.line_height = height;
-        let natural = Size::new(line.width().into(), height);
-        let Some(limit) = request.wrap else {
-            return natural;
-        };
-        let count = request.line_limit(height);
-        if count == 0 {
-            node.display = SharedString::default();
-            return Size::default();
+        if let Some(stats) = &mut self.cache.stats {
+            stats.requests += 1;
         }
-        if natural.width <= limit.width {
-            return natural;
-        }
-        node.wrapped = true;
-        let width = px(limit.width);
-        let mut wrapper = self.text.line_wrapper(runs[0].font.clone(), size);
-        let (display, runs) = wrapper.truncate_wrapped_line(
-            node.display.clone(),
-            width,
-            count,
-            "…",
-            &runs,
-            TruncateFrom::End,
-        );
-        node.display = display;
-        if let Ok(lines) =
-            self.text
-                .shape_text(node.display.clone(), size, &runs, Some(width), Some(count))
-            && let Some(wrapped) = lines.first()
+        if let Some(hit) = self.cache.entries.get(request.target)
+            && hit.text == node.display
+            && hit.font == request.font
+            && hit.wrap == request.wrap
         {
-            let extent = wrapped.size(px(height));
-            return Size::new(extent.width.into(), extent.height.into());
+            node.display = hit.display.clone();
+            node.line_height = hit.line_height;
+            node.wrapped = hit.wrapped;
+            return hit.extent;
         }
-        natural
+        if let Some(stats) = &mut self.cache.stats {
+            stats.misses += 1;
+        }
+        let text = node.display.clone();
+        let extent = shape(self.text, node, request);
+        self.cache.entries.insert(
+            request.target.clone(),
+            Measurement {
+                text,
+                font: request.font,
+                wrap: request.wrap,
+                display: node.display.clone(),
+                line_height: node.line_height,
+                wrapped: node.wrapped,
+                extent,
+            },
+        );
+        extent
     }
+}
+
+fn shape(system: &WindowTextSystem, node: &mut Node, request: TextRequest<'_>) -> Size {
+    let size = px(request.font.size);
+    let style = TextStyle {
+        font_family: request.font.family.into(),
+        ..Default::default()
+    };
+    let runs = [style.to_run(node.display.len())];
+    let line = system.shape_line(node.display.clone(), size, &runs, None);
+    let height = (f32::from(line.ascent) + f32::from(line.descent).abs())
+        .max(request.font.size)
+        .ceil();
+    node.line_height = height;
+    let natural = Size::new(line.width().into(), height);
+    let Some(limit) = request.wrap else {
+        return natural;
+    };
+    let count = request.line_limit(height);
+    if count == 0 {
+        node.display = SharedString::default();
+        return Size::default();
+    }
+    if natural.width <= limit.width {
+        return natural;
+    }
+    node.wrapped = true;
+    let width = px(limit.width);
+    let mut wrapper = system.line_wrapper(runs[0].font.clone(), size);
+    let (display, runs) = wrapper.truncate_wrapped_line(
+        node.display.clone(),
+        width,
+        count,
+        "…",
+        &runs,
+        TruncateFrom::End,
+    );
+    node.display = display;
+    if let Ok(lines) =
+        system.shape_text(node.display.clone(), size, &runs, Some(width), Some(count))
+        && let Some(wrapped) = lines.first()
+    {
+        let extent = wrapped.size(px(height));
+        return Size::new(extent.width.into(), extent.height.into());
+    }
+    natural
 }

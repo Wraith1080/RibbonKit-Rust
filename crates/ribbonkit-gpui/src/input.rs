@@ -20,10 +20,16 @@ struct Route {
 }
 
 impl Route {
+    fn mouse_armed(&self, ribbon: &Ribbon) -> bool {
+        self.generation == ribbon.generation
+            && matches!(&ribbon.press, Some((input, Press::Mouse)) if input == &self.input)
+    }
+
     fn arm(&self, press: Press, cx: &mut App) {
-        let _ = self.ribbon.update(cx, |r, _| {
+        let _ = self.ribbon.update(cx, |r, cx| {
             if !r.suspended && r.generation == self.generation {
                 r.press = Some((self.input.clone(), press));
+                cx.notify();
             }
         });
     }
@@ -36,6 +42,9 @@ impl Route {
                 return None;
             }
             let armed = r.press.take();
+            if armed.is_some() {
+                cx.notify();
+            }
             if let Some(button) = press
                 && armed != Some((self.input.clone(), button))
             {
@@ -48,7 +57,7 @@ impl Route {
                 }
                 Input::Activate(_) => {
                     let outcome = r.session.dispatch(self.input.clone()).ok()?;
-                    if outcome.changed {
+                    if outcome.changed && armed.is_none() {
                         cx.notify();
                     }
                     Some((outcome.activation?, r.sink.clone()))
@@ -78,6 +87,17 @@ impl Ribbon {
         let click = route.clone();
         element
             .cursor_pointer()
+            .when(route.mouse_armed(self), |element| {
+                let route = route.clone();
+                element.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    let _ = route.ribbon.update(cx, |r, cx| {
+                        if route.mouse_armed(r) {
+                            r.press = None;
+                            cx.notify();
+                        }
+                    });
+                })
+            })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 mouse.arm(Press::Mouse, cx)
             })

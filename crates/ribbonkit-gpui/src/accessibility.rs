@@ -7,6 +7,7 @@ use gpui::{
 };
 
 pub(super) struct Control {
+    pub clip: Option<crate::viewport::Scroll>,
     pub button: Stateful<Div>,
     pub enabled: bool,
     pub required: bool,
@@ -30,6 +31,9 @@ impl Element for Control {
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         self.button.write_a11y_info(node);
+        if let Some(clip) = &self.clip {
+            clip.clip(node);
+        }
         if self.required {
             node.set_required();
         }

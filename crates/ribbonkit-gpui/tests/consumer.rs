@@ -54,6 +54,7 @@ impl Editor {
         let options = RibbonOptions::try_new("editor", "Document commands")
             .unwrap()
             .theme(Office2024::default().resolve())
+            .diagnostics(true)
             .direction(Direction::Ltr)
             .resources(
                 RibbonResources::new("en-US")
@@ -160,6 +161,74 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
         window.focus_next(app);
     });
     cx.run_until_parked();
+}
+
+#[test]
+fn measurements_survive_paint_resize_and_tab_changes_and_prune_on_replacement() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    let ribbon = cx.update(|_, app| editor.read(app).ribbon.clone());
+    let stats = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, app| ribbon.read(app).diagnostics().unwrap())
+    };
+    let warm = stats(cx);
+    assert!(warm.misses > 0);
+    assert_eq!(warm.entries as u64, warm.misses);
+    focus_first_item(&editor, cx);
+    cx.update(|w, app| {
+        ribbon.update(app, |r, cx| {
+            r.set_theme(
+                Office2024 {
+                    mode: ribbonkit_themes::Mode::Dark,
+                    accent: Some(ribbonkit_themes::Rgb(0, 121, 107)),
+                    ..Default::default()
+                }
+                .resolve(),
+                w,
+                cx,
+            );
+            r.set_direction(Direction::Rtl, cx);
+            r.apply([Update::Checked("format.bold".into(), true)], w, cx)
+                .unwrap();
+        })
+    });
+    cx.simulate_resize(gpui::size(gpui::px(86.), gpui::px(300.)));
+    let resized = stats(cx);
+    assert!(resized.arrangements > warm.arrangements && resized.renders > warm.renders);
+    assert_eq!(
+        (resized.projections, resized.requests, resized.misses),
+        (warm.projections, warm.requests, warm.misses)
+    );
+    cx.update(|w, app| {
+        ribbon.update(app, |r, cx| {
+            for tab in ["tab.view", "tab.home"] {
+                r.select_tab(tab.into(), w, cx).unwrap();
+            }
+            let revisited = r.diagnostics().unwrap();
+            assert_eq!(revisited.projections, warm.projections + 2);
+            assert!(revisited.requests > warm.requests);
+            assert_eq!(revisited.misses, warm.misses);
+            let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+            draft.commands[1].label.fallback = "Paste special".into();
+            draft.tabs.pop();
+            r.replace_definition(draft.build().unwrap(), w, cx);
+            let edited = r.diagnostics().unwrap();
+            assert_eq!(edited.misses, warm.misses + 1);
+            assert_eq!(edited.entries, warm.entries - 1);
+            r.set_resources(
+                RibbonResources::new("id-ID").text("commands.bold", "Tebal"),
+                w,
+                cx,
+            );
+            let localized = r.diagnostics().unwrap();
+            assert_eq!(localized.misses - edited.misses, localized.entries as u64);
+        })
+    });
+    let before_scale = stats(cx);
+    cx.simulate_scale_factor_change(1.25);
+    let scaled = stats(cx);
+    assert_eq!(scaled.misses - before_scale.misses, scaled.entries as u64);
 }
 
 #[test]

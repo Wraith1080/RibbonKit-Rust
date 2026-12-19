@@ -304,7 +304,14 @@ impl Metrics {
             block.width += column.size.width;
             block.height = block.height.max(column.size.height);
         }
-        let width = block.width.max(band.width);
+        // Apply the same floor across column counts so hiding one of two
+        // Small commands cannot make the group wider. Leave the block centered.
+        let minimum = if buttons.is_empty() {
+            0.
+        } else {
+            self.group_min_width
+        };
+        let width = block.width.max(band.width).max(minimum);
         let advance = width
             + self.group_margin.horizontal()
             + self.separator_margin.horizontal()

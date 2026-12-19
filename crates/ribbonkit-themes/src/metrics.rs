@@ -46,6 +46,8 @@ pub struct Metrics {
     pub body_shadow: Shadow,
     pub row_margin: Insets,
     pub group_margin: Insets,
+    /// Minimum width with visible commands, excluding group margins and separator.
+    pub group_min_width: f32,
     pub caption_padding: Insets,
     pub separator_margin: Insets,
     pub separator_width: f32,
@@ -57,6 +59,8 @@ pub struct Metrics {
     pub chrome_margin: f32,
     pub button: ButtonMetrics,
     pub launcher: Size,
+    pub launcher_glyph_size: f32,
+    pub launcher_gap: f32,
     pub launcher_radius: f32,
     density: Density,
 }
@@ -91,6 +95,7 @@ impl Metrics {
             },
             row_margin: Insets::symmetric(6., 2.),
             group_margin: Insets::new(4., 2., 4., 0.),
+            group_min_width: 72.,
             caption_padding: Insets::new(2., 3., 2., 4.),
             separator_margin: Insets::symmetric(1., 10.),
             separator_width: 1.,
@@ -125,6 +130,8 @@ impl Metrics {
                 small_padding: Insets::symmetric(5., 3.),
             },
             launcher: Size::new(launcher_width, 14.0),
+            launcher_glyph_size: 8.,
+            launcher_gap: 4.,
             launcher_radius: 2.,
             density,
         }
@@ -178,11 +185,10 @@ impl Metrics {
         }
     }
 
-    /// The launcher occupies the end slot. Reserve an equal start spacer only
-    /// when the launcher is visible so the label stays centered in either direction.
+    /// Mirror the launcher target and its caption gap at logical start.
     pub fn group_label_insets(&self, launcher_visible: bool) -> Insets {
         let slot = if launcher_visible {
-            self.launcher.width
+            self.launcher.width + self.launcher_gap
         } else {
             0.0
         };

@@ -86,6 +86,10 @@ impl RibbonResources {
             .collect();
         Icons(paths)
     }
+
+    pub(super) fn same_icons(&self, other: &Self) -> bool {
+        self.icons == other.icons
+    }
 }
 
 pub(super) struct Icons(HashMap<String, SharedString>);
@@ -122,6 +126,7 @@ pub struct RibbonOptions {
     pub(super) direction: Direction,
     pub(super) resources: RibbonResources,
     pub(super) fallback: Option<FocusHandle>,
+    pub(super) diagnostics: bool,
 }
 
 impl RibbonOptions {
@@ -140,6 +145,7 @@ impl RibbonOptions {
             direction: Direction::Ltr,
             resources: RibbonResources::default(),
             fallback: None,
+            diagnostics: false,
         })
     }
     pub fn theme(mut self, value: Theme) -> Self {
@@ -156,6 +162,12 @@ impl RibbonOptions {
     }
     pub fn fallback_focus(mut self, value: FocusHandle) -> Self {
         self.fallback = Some(value);
+        self
+    }
+
+    /// Enable per-mount counters returned by [`crate::Ribbon::diagnostics`].
+    pub fn diagnostics(mut self, enabled: bool) -> Self {
+        self.diagnostics = enabled;
         self
     }
 }

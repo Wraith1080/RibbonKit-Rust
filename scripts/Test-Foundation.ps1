@@ -32,7 +32,7 @@ function Find-FoundationNode([string]$Id) {
     } elseif ($M2Preview) {
         if ($Id -like 'tab.*') {
             $value = "rk/foundation/tab/$Id"
-        } elseif ($Id -match '^(bold|paste|font|view)\.') {
+        } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
             $value = "rk/foundation/placement/$Id"
         } elseif ($Id -in 'strip', 'root') {
             $value = "rk/foundation/$Id"
@@ -89,10 +89,10 @@ function Send-ShowcaseKey([int]$VirtualKey) {
     Start-Sleep -Milliseconds 200
 }
 
-function Send-FoundationClick([string]$Id) {
+function Send-FoundationClick([string]$Id, [double]$HorizontalFraction = 0.5) {
     $bounds = (Find-FoundationNode $Id).Current.BoundingRectangle
     $point = [RibbonKitTestWindow+Point]::new()
-    $point.X = [int]($bounds.Left + $bounds.Width / 2)
+    $point.X = [int]($bounds.Left + $bounds.Width * $HorizontalFraction)
     $point.Y = [int]($bounds.Top + $bounds.Height / 2)
     if (![RibbonKitTestWindow]::ScreenToClient($hwnd, [ref]$point)) { throw 'Cannot locate button' }
     $xy = $point.X + ($point.Y -shl 16)
@@ -150,6 +150,39 @@ function Assert-PreviewControls {
         $null = (Find-FoundationNode $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     }
     Write-Output 'Preview names, selection container, Invoke and Toggle patterns verified'
+}
+
+function Assert-PreviewViewport {
+    $full = (Find-FoundationNode editing.select).Current.BoundingRectangle
+    $group = (Find-FoundationNode group.favorites).Current.BoundingRectangle
+    Invoke-FoundationControl narrow
+    Wait-FoundationState 'clipped RTL touch group and hidden Select all' {
+        $bounds = (Find-FoundationNode group.favorites).Current.BoundingRectangle
+        $root = (Find-FoundationNode root).Current.BoundingRectangle
+        $hidden = (Find-FoundationNode editing.select).Current.BoundingRectangle
+        $bounds.Width -gt 0 -and $bounds.Width -lt $group.Width -and
+            $bounds.Left -gt $root.Left -and $hidden.Width -le 0
+    }
+    (Find-FoundationNode editing.select).SetFocus()
+    Wait-FoundationState 'focus reveals the entire Select all target within the body' {
+        $bounds = (Find-FoundationNode editing.select).Current.BoundingRectangle
+        $root = (Find-FoundationNode root).Current.BoundingRectangle
+        $bounds.Width -gt 0 -and [Math]::Abs($bounds.Width - $full.Width) -le 1 -and
+            $bounds.Left -gt $root.Left -and $bounds.Right -lt $root.Right -and
+            (Find-FoundationNode bold.primary).Current.BoundingRectangle.Width -le 0
+    }
+    Send-FoundationClick editing.select
+    Assert-FoundationState 9 editing.select $false
+    Invoke-FoundationControl tab.view
+    Invoke-FoundationControl tab.home
+    Wait-FoundationState 'tab switch restores the leading group' {
+        (Find-FoundationNode bold.primary).Current.BoundingRectangle.Width -gt 0 -and
+            (Find-FoundationNode editing.select).Current.BoundingRectangle.Width -le 0
+    }
+    # Click outside the centered 8-unit arrow but inside its 44-unit Touch target.
+    Send-FoundationClick font.launcher 0.2
+    Assert-FoundationState 10 font.launcher $false
+    Write-Output 'RTL clipping, focus reveal, pointer hit, scroll reset and launcher padding verified'
 }
 
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
@@ -245,6 +278,7 @@ try {
         Invoke-FoundationControl tab.home
         Assert-PreviewSelection tab.home
         Assert-FoundationState 8 view.launcher $false
+        Assert-PreviewViewport
     } else {
         Assert-FoundationState 7 bold.favorite $false
     }

@@ -261,7 +261,12 @@ impl Foundation {
     fn group(&self, group: &Group, cx: &Context<Showcase>) -> Div {
         let m = self.demo.theme.metrics();
         let launcher = group.launcher.as_ref().and_then(|l| self.item(&l.id, cx));
-        let spacer = m.group_label_insets(launcher.is_some()).start;
+        // Preserve the M1 diagnostic's original target-only spacer.
+        let spacer = if launcher.is_some() {
+            m.launcher.width
+        } else {
+            0.
+        };
         div()
             .flex()
             .flex_col()
@@ -317,7 +322,9 @@ impl Foundation {
                     .child("Project brief"),
             );
         if let Some(ribbon) = &self.mounted {
-            return frame.child(ribbon.clone());
+            return frame
+                .when(self.demo.narrow, |f| f.w(px(224.)).self_center())
+                .child(ribbon.clone());
         }
         let s = &self.demo.session;
         let selected = s
@@ -401,6 +408,7 @@ impl Showcase {
         let session = self.foundation.session(cx);
         let on = demo.selected_for(option, session);
         let (key, label) = match option {
+            Setting::Narrow => ("narrow", "Narrow".into()),
             Setting::Language => ("language", "Bold / Tebal".to_owned()),
             Setting::Direction => ("direction", "RTL".into()),
             Setting::Touch => ("density", "Touch".into()),
@@ -583,7 +591,10 @@ impl Showcase {
                     .border_t_1()
                     .border_color(p.line)
                     .pt(px(12.))
-                    .child(row("HOST", [Disable, Check, TabVisibility]))
+                    .child(
+                        row("HOST", [Disable, Check, TabVisibility])
+                            .when(preview, |r| r.child(self.option(Narrow, p, cx))),
+                    )
                     .child(row("OFFICE 2024", [Accent, Title, Touch])),
             )
             .child(

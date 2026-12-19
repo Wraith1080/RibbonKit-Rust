@@ -1,13 +1,15 @@
 use crate::{Ribbon, accessibility::Control, presentation::Node};
-use gpui::{Context, Div, Rgba, Role, Stateful, Toggled, Window, div, prelude::*, px, rgb, svg};
+use gpui::{
+    BoxShadow, Context, Div, Rgba, Role, Stateful, Toggled, Window, div, prelude::*, px, rgb, svg,
+};
 use ribbonkit_core::{Input, Target};
 use ribbonkit_themes::{
-    ButtonState, Direction, Font, Rect, Rgb,
+    ButtonState, Direction, Font, Insets, Rect, Rgb,
     layout::{ButtonBox, GroupBox, HeaderBox, LauncherBox},
 };
 
-const LAUNCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="black" stroke-width="1.4" fill="none"><path d="M2 10V2h8M5 5l7 7m-5 0h5V7"/></svg>"#;
-const LAUNCH_RTL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" stroke="black" stroke-width="1.4" fill="none"><path d="M12 10V2H4M9 5l-7 7m5 0H2V7"/></svg>"#;
+const LAUNCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" stroke="black" stroke-width="1.2" stroke-linecap="round" fill="none"><path d="M1 3.5V1h2.5M2.5 2.5 7 7M7 4.5V7H4.5"/></svg>"#;
+const LAUNCH_RTL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" stroke="black" stroke-width="1.2" stroke-linecap="round" fill="none"><path d="M7 3.5V1H4.5M5.5 2.5 1 7M1 4.5V7h2.5"/></svg>"#;
 
 fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
@@ -62,10 +64,8 @@ impl Ribbon {
             .aria_label(node.name.clone())
             .opacity(theme.control_opacity(enabled))
             .text_color(ink(colors.primary_text));
-        let mut surface = colors.body;
         match target {
             Target::Tab(id) => {
-                surface = colors.tab_strip;
                 let selected = Some(id) == self.session.selected_tab();
                 button = button
                     .aria_selected(selected)
@@ -78,37 +78,64 @@ impl Ribbon {
                     } else {
                         Toggled::False
                     });
-                    if checked {
-                        surface = colors.checked;
-                    }
                 }
             }
             _ => unreachable!(),
         }
         if let Some(handle) = handle {
-            let focus = ink(colors.focus_ink(surface));
-            button = self.bind(
-                button
-                    .group(node.id.clone())
-                    .track_focus(handle)
-                    .focus_visible(move |s| s.border_1().border_color(focus)),
-                input,
-                cx,
-            );
+            button = self.bind(button.group(node.id.clone()).track_focus(handle), input, cx);
         }
         Control {
+            clip: Some(if role == Role::Tab {
+                self.strip.clone()
+            } else {
+                self.body.clone()
+            }),
             button,
             enabled,
             required: false,
         }
     }
 
-    fn header(&self, header: &HeaderBox, cx: &Context<Self>) -> Control {
+    // An overlay follows the visible chrome, never changing layout or hit bounds.
+    fn outline(
+        &self,
+        mut leaf: Control,
+        key: &Target,
+        chrome: Rect,
+        target: Rect,
+        radius: f32,
+    ) -> Control {
+        if self.keyboard_focus.as_ref() == Some(key) && leaf.enabled {
+            let theme = &self.options.theme;
+            let m = theme.metrics();
+            let colors = theme.colors();
+            let surface = if matches!(key, Target::Tab(_)) {
+                colors.tab_strip
+            } else {
+                colors
+                    .button_layers(self.button_state(key))
+                    .fill()
+                    .unwrap_or(colors.body)
+            };
+            let inset = m.focus_inset;
+            let ring = chrome.inset(Insets::symmetric(inset, inset));
+            leaf.button = leaf.button.child(
+                self.place(ring, target)
+                    .rounded(px((radius - inset).max(0.)))
+                    .border(px(m.focus_width))
+                    .border_color(ink(colors.focus_ink(surface))),
+            );
+        }
+        leaf
+    }
+
+    fn header(&self, header: &HeaderBox, parent: Rect, cx: &Context<Self>) -> Control {
         let key = Target::Tab(header.id.clone());
         let node = &self.view.nodes[&key];
         let theme = &self.options.theme;
         let colors = theme.colors();
-        let mut leaf = self.leaf(&key, header.target, Rect::default(), cx);
+        let mut leaf = self.leaf(&key, header.target, parent, cx);
         leaf.button =
             leaf.button
                 .child(self.label(node, header.label, header.target, theme.metrics().font));
@@ -128,30 +155,47 @@ impl Ribbon {
                     .group_hover(node.id.clone(), move |s| s.bg(hover)),
             );
         }
-        leaf
+        self.outline(
+            leaf,
+            &key,
+            header.target,
+            header.target,
+            theme.metrics().control_radius,
+        )
     }
 
-    fn chrome(&self, key: &Target, rect: Rect, target: Rect, radius: f32) -> Stateful<Div> {
-        let colors = self.options.theme.colors();
+    fn button_state(&self, key: &Target) -> ButtonState {
         let checked = match key {
             Target::Placement(id) => {
                 self.session.placement_state(id).unwrap().checked == Some(true)
             }
             _ => false,
         };
-        let layers = colors.button_layers(ButtonState {
+        let pressed = self.keyboard_focus.as_ref() == Some(key)
+            && matches!((&self.press, key), (Some((Input::Activate(id), crate::input::Press::Enter | crate::input::Press::Space)), Target::Placement(target)) if id == target);
+        ButtonState {
             checked,
-            hovered: true,
-            pressed: true,
-        });
+            pressed,
+            hovered: false,
+        }
+    }
+
+    fn chrome(&self, key: &Target, rect: Rect, target: Rect, radius: f32) -> Stateful<Div> {
+        let colors = self.options.theme.colors();
+        let state = self.button_state(key);
+        let fill = colors.button_layers(state).fill();
+        // GPUI's group_active also responds to secondary buttons. Use the
+        // armed primary route and the group's clipped hover area instead.
+        let held = matches!((&self.press, key),
+            (Some((Input::Activate(id), crate::input::Press::Mouse)), Target::Placement(target)) if id == target);
+        let hover = ink(if held { colors.pressed } else { colors.hover });
         let group = &self.view.nodes[key].id;
         self.place(rect, target)
             .id("chrome")
             .rounded(px(radius))
-            .when_some(layers.check, |s, color| s.bg(ink(color)))
-            .when(self.handles.contains_key(key), |s| {
-                s.group_hover(group.clone(), move |s| s.bg(ink(layers.hover.unwrap())))
-                    .group_active(group.clone(), move |s| s.bg(ink(layers.press.unwrap())))
+            .when_some(fill, |s, color| s.bg(ink(color)))
+            .when(!state.pressed && self.handles.contains_key(key), |s| {
+                s.group_hover(group.clone(), move |s| s.bg(hover))
             })
     }
 
@@ -177,7 +221,7 @@ impl Ribbon {
             .when_some(item.label, |b, rect| {
                 b.child(self.label(node, rect, item.target, m.font))
             });
-        leaf
+        self.outline(leaf, &key, item.chrome, item.target, m.control_radius)
     }
 
     fn launcher(&self, item: &LauncherBox, parent: Rect, cx: &Context<Self>) -> Control {
@@ -203,10 +247,16 @@ impl Ribbon {
             .child(
                 svg()
                     .data(glyph)
-                    .size(px(item.target.height))
+                    .size(px(theme.metrics().launcher_glyph_size))
                     .text_color(ink(theme.colors().secondary_text)),
             );
-        leaf
+        self.outline(
+            leaf,
+            &key,
+            item.target,
+            item.target,
+            theme.metrics().launcher_radius,
+        )
     }
 
     fn group(&self, group: &GroupBox, panel: Rect, enabled: bool, cx: &Context<Self>) -> Control {
@@ -240,13 +290,19 @@ impl Ribbon {
                 g.child(self.launcher(l, group.bounds, cx))
             });
         Control {
+            clip: Some(self.body.clone()),
             button,
             enabled,
             required: false,
         }
     }
 
-    fn panel(&self, id: &gpui::SharedString, cx: &Context<Self>) -> Control {
+    fn panel(
+        &self,
+        id: &gpui::SharedString,
+        focused: Option<&Target>,
+        cx: &Context<Self>,
+    ) -> Control {
         let theme = &self.options.theme;
         let layout = &self.view.layout;
         let colors = theme.colors();
@@ -259,8 +315,10 @@ impl Ribbon {
             layout.body.width,
             layout.body.height,
         );
-        let card = m.frame(layout, layout.body.width).card;
-        let mut button = div()
+        let frame = m.frame(layout, layout.body.width);
+        let card = frame.card;
+        let shadow = m.body_shadow;
+        let button = div()
             .id(id.clone())
             .accessibility_id(id.clone())
             .role(Role::TabPanel)
@@ -279,17 +337,49 @@ impl Ribbon {
                     .h(px(card.height))
                     .bg(ink(colors.body))
                     .rounded(px(m.body_radius))
+                    .shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(shadow.opacity),
+                        offset: gpui::point(px(0.), px(shadow.offset_y)),
+                        blur_radius: px(shadow.blur_radius),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
                     .border(px(m.body_border))
                     .border_color(ink(colors.body_border)),
             );
+        let mut content = div();
+        let mut reveal = None;
         for group in &layout.groups {
-            button = button.child(self.group(group, parent, enabled, cx)).child(
-                self.place(group.separator, parent)
-                    .bg(ink(colors.group_separator)),
-            );
+            if let Some(key @ Target::Placement(id)) = focused {
+                let rect = group
+                    .items
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map(|b| b.target)
+                    .or_else(|| {
+                        group
+                            .launcher
+                            .as_ref()
+                            .filter(|l| &l.id == id)
+                            .map(|l| l.target)
+                    });
+                if let Some(rect) = rect {
+                    reveal = Some((key.clone(), rect));
+                }
+            }
+            content = content
+                .child(self.group(group, frame.row, enabled, cx))
+                .child(
+                    self.place(group.separator, frame.row)
+                        .bg(ink(colors.group_separator)),
+                );
         }
         Control {
-            button,
+            clip: None,
+            button: button.child(
+                self.body
+                    .viewport(content, frame.row, parent, reveal, self, cx),
+            ),
             enabled,
             required: false,
         }
@@ -299,9 +389,37 @@ impl Ribbon {
 impl Render for Ribbon {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_scale(window);
+        if let Some(stats) = &mut self.cache.stats {
+            stats.renders += 1;
+        }
+        let focused = self
+            .handles
+            .iter()
+            .find(|(_, h)| h.is_focused(window))
+            .map(|(key, _)| key.clone());
+        self.keyboard_focus = if window.last_input_was_keyboard() {
+            focused.clone()
+        } else {
+            None
+        };
         let options = &self.options;
         let layout = &self.view.layout;
         let colors = options.theme.colors();
+        let parent = Rect::new(0., 0., layout.strip.width, layout.strip.height);
+        let frame = options
+            .theme
+            .metrics()
+            .frame(layout, layout.strip.width)
+            .strip;
+        let header =
+            self.header_anchor
+                .update(focused.as_ref(), self.session.selected_tab(), &self.strip);
+        let reveal = layout
+            .headers
+            .iter()
+            .find(|h| Some(&h.id) == header)
+            .map(|h| (Target::Tab(h.id.clone()), h.target));
+        let content = div().children(layout.headers.iter().map(|h| self.header(h, frame, cx)));
         let strip: Stateful<Div> = div()
             .id(options.ids.strip.clone())
             .accessibility_id(options.ids.strip.clone())
@@ -312,7 +430,10 @@ impl Render for Ribbon {
             .h(px(layout.strip.height))
             .bg(ink(colors.tab_strip))
             .overflow_hidden()
-            .children(layout.headers.iter().map(|header| self.header(header, cx)));
+            .child(
+                self.strip
+                    .viewport(content, frame, parent, reveal, self, cx),
+            );
         div()
             .id(options.ids.root.clone())
             .accessibility_id(options.ids.root.clone())
@@ -325,12 +446,13 @@ impl Render for Ribbon {
             .h(px(layout.height()))
             .bg(ink(colors.surround))
             .child(Control {
+                clip: None,
                 button: strip,
                 enabled: true,
                 required: layout.marker.is_some(),
             })
             .when_some(self.view.panel.as_ref(), |root, id| {
-                root.child(self.panel(id, cx))
+                root.child(self.panel(id, focused.as_ref(), cx))
             })
     }
 }

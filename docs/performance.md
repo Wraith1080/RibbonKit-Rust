@@ -125,6 +125,24 @@ Use a new run name when repeating. The preview switch adds `--m2-preview` to the
 
 This checks the showcase root while the mounted ribbon is idle. The probe does not count child view renders separately, measure GPU utilization or establish long-term memory behavior. Retain the matched M0/M1 comparison above for motion, scrolling and resize until [M2-G](m2.md#integrated-gpu-acceptance).
 
+## M2-C preview idle check
+
+On 19 December 2026 the ordinary release build based on `751499a` ran on AC at 125% on the reference ThinkPad P14s Gen 6, before the final launcher glyph and group spacing adjustment. All three fresh processes reported Intel(R) Graphics, driver 32.0.101.8804, and `gpu_software=false`. The release executable's SHA-256 was `295AB26212C2D62245777735B0E0694F039665244AAE12DDF7659F85F8B06899`.
+
+```powershell
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -Workload foundation -ExpectedAdapter 'Intel(R) Graphics' -M2Preview -RunName m2c-preview-01 -Repeat 3
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+```
+
+| Trial | Observation (s) | Root renders | Ribbon renders | Sample time (s) | Process CPU | Working set (MiB) | Private (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.012 | 0 | 0 | 5.019 | 0.214% | 99.8 | 68.0 |
+| 2 | 6.003 | 0 | 0 | 5.004 | 0.059% | 99.9 | 68.1 |
+| 3 | 6.000 | 0 | 0 | 5.009 | 0.156% | 99.8 | 68.0 |
+
+Each observation recorded zero projection rebuilds, intrinsic requests, misses and viewport prepaints. The expanded Home preview retained 15 measurement entries and 13 focus handles at the end of each run. The two snapshots count work in the mounted RibbonKit view independently of showcase root renders. The memory columns are process samples, including GPUI and the host. Three short idle observations cannot establish long-term retention, active resize cost or GPU utilization. The matched M0/M1 results remain the active baseline until [M2-G](m2.md#integrated-gpu-acceptance).
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

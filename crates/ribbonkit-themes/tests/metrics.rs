@@ -111,18 +111,20 @@ fn launcher_stays_short_and_leaves_caption_centered_in_both_directions() {
         assert_eq!(m.launcher, Size::new(width, 14.0));
         assert_eq!(m.group_label_insets(false), Insets::default());
         let slots = m.group_label_insets(true);
-        assert_eq!(slots.start, width);
-        assert_eq!(slots.end, width);
+        assert_eq!(m.launcher_glyph_size, 8.);
+        assert_eq!(m.launcher_gap, 4.);
+        assert_eq!(slots.start, width + m.launcher_gap);
+        assert_eq!(slots.end, slots.start);
         let group = 161.5;
         let label = group - slots.start - slots.end;
         for direction in [Direction::Ltr, Direction::Rtl] {
             let x = direction.left(group, slots.start, label);
             assert_eq!(x + label / 2.0, group / 2.0);
-            let launcher = direction.left(group, slots.start + label, width);
+            let launcher = direction.left(group, group - width, width);
             assert_eq!(
                 launcher,
                 if direction == Direction::Ltr {
-                    x + label
+                    x + label + m.launcher_gap
                 } else {
                     0.0
                 }

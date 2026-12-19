@@ -7,6 +7,7 @@ mod presentation;
 mod resources;
 mod ribbon;
 mod view;
+mod viewport;
 
 pub use resources::{OptionsError, RibbonOptions, RibbonResources};
-pub use ribbon::{Ribbon, SelectionChanged};
+pub use ribbon::{Ribbon, RibbonDiagnostics, SelectionChanged};

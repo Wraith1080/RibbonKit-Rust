@@ -71,6 +71,7 @@ impl IdleSnapshot {
 }
 
 pub struct Probe {
+    ribbon: Option<ribbonkit_gpui::RibbonDiagnostics>,
     previous: Option<IdleSnapshot>,
     workload: Workload,
     start: Instant,
@@ -93,6 +94,7 @@ impl Showcase {
             let Ok(original_size) = view.update_in(cx, |this, window, cx| {
                 let idle = matches!(workload, Workload::Idle | Workload::Foundation);
                 this.probe = Some(Probe {
+                    ribbon: this.foundation.diagnostics(cx),
                     previous: (idle && std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
                         .then(|| IdleSnapshot::read(window, cx)),
                     workload,
@@ -112,8 +114,14 @@ impl Showcase {
                 return;
             };
             cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = view.update_in(cx, |this, window, _| {
+            let _ = view.update_in(cx, |this, window, cx| {
                 if let Some(probe) = this.probe.take() {
+                    if let (Some(start), Some(end)) = (probe.ribbon, this.foundation.diagnostics(cx)) {
+                        println!("ribbon_renders={} projections={} intrinsic_requests={} intrinsic_misses={} arrangements={} entries={} handles={}",
+                            end.renders - start.renders, end.projections - start.projections,
+                            end.requests - start.requests, end.misses - start.misses,
+                            end.arrangements - start.arrangements, end.entries, end.handles);
+                    }
                     println!(
                         "elapsed_s={:.3} renders={}",
                         probe.start.elapsed().as_secs_f64(),

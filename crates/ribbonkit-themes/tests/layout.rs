@@ -127,7 +127,7 @@ fn clipboard_has_a_large_command_beside_three_medium_commands() {
     let group = &plan.groups[0];
     assert_eq!(group.bounds, Rect::new(18., 42., 114.25, 102.));
     assert_eq!(group.separator, Rect::new(137.25, 50., 1., 84.));
-    assert_eq!(group.caption, Rect::new(38., 126., 74.25, 14.));
+    assert_eq!(group.caption, Rect::new(42., 126., 66.25, 14.));
     let paste = &group.items[0];
     assert_eq!(paste.outer, paste.target);
     assert_eq!(paste.target, Rect::new(18., 43.5, 54., 78.));
@@ -143,6 +143,52 @@ fn clipboard_has_a_large_command_beside_three_medium_commands() {
         assert_eq!(item.icon.unwrap().width, 16.);
         assert_eq!(item.label.unwrap().start, 98.);
     }
+}
+
+#[test]
+fn one_visible_column_has_a_floor_without_stretching_commands() {
+    let m = metrics(Density::Compact);
+    for sizes in [&[Large][..], &[Medium, Small, Small], &[Small]] {
+        let mut host = Fixture {
+            caption: Size::new(20., 14.),
+            ..Default::default()
+        };
+        let mut s = session(sizes);
+        let plan = m.layout(&s, &mut host).unwrap();
+        let group = &plan.groups[0];
+        assert_eq!(group.bounds.width, 72.);
+        let center = |r: Rect| r.start + r.width / 2.;
+        let launcher = group.launcher.as_ref().unwrap();
+        assert_eq!(
+            launcher.target.start - (group.caption.start + group.caption.width),
+            4.
+        );
+        for item in &group.items {
+            assert_eq!(center(item.target), center(group.bounds));
+            assert!(item.target.width < group.bounds.width);
+        }
+        s.apply([Update::Visible(Target::Placement("more".into()), false)])
+            .unwrap();
+        let hidden = m.layout(&s, &mut host).unwrap();
+        assert_eq!(hidden.groups[0].items, group.items);
+        host.caption.width = 153.25;
+        let wide = m.layout(&s, &mut host).unwrap();
+        assert!(wide.groups[0].bounds.width > group.bounds.width);
+        for (item, old) in wide.groups[0].items.iter().zip(&group.items) {
+            assert_eq!(item.target.size(), old.target.size());
+            assert_eq!(center(item.target), center(wide.groups[0].bounds));
+        }
+    }
+    // Hiding the second Small column must never make the group grow.
+    let mut d = draft(&[Small, Small]);
+    let group = &mut d.tabs[0].groups[0];
+    group.layout = GroupLayout::Row;
+    group.launcher = None;
+    let mut s = RibbonSession::new(d.build().unwrap());
+    assert_eq!(layout(&m, &s).groups[0].bounds.width, 72.);
+    s.apply([Update::Visible(Target::Placement("p1".into()), false)])
+        .unwrap();
+    assert_eq!(layout(&m, &s).groups[0].bounds.width, 72.);
 }
 
 #[test]
@@ -300,10 +346,12 @@ fn rtl_mirrors_every_box_once_and_long_captions_center_with_or_without_a_launche
                 if let Some(launcher) = &g.launcher {
                     boxes.push(launcher.target);
                     assert!(
-                        launcher.target.left(Rtl, w) + launcher.target.width
+                        launcher.target.left(Rtl, w) + launcher.target.width + m.launcher_gap
                             <= g.caption.left(Rtl, w)
                     );
-                    assert!(launcher.target.start >= g.caption.start + g.caption.width);
+                    assert!(
+                        launcher.target.start >= g.caption.start + g.caption.width + m.launcher_gap
+                    );
                 }
                 for r in boxes {
                     assert!((Rtl.left(w, r.left(Rtl, w), r.width) - r.left(Ltr, w)).abs() < 0.01);
