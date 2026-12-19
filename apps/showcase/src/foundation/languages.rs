@@ -1,4 +1,4 @@
-//! Small host-owned catalogs for the reusable preview. Direction is independent.
+//! Small host-owned catalogs for the Foundations page. Direction is independent.
 use ribbonkit_core::Target;
 use ribbonkit_gpui::RibbonResources;
 

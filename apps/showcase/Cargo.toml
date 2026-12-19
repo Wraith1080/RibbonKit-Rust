@@ -19,3 +19,6 @@ ribbonkit-themes = { path = "../../crates/ribbonkit-themes" }
 gpui.workspace = true
 gpui_platform.workspace = true
 image = { version = "=0.25.10", optional = true, default-features = false, features = ["png"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

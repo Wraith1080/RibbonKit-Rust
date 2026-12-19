@@ -1,10 +1,10 @@
 # Parity and roadmap
 
-[M1](m1.md) verified authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. Ctrl+5 exercises both libraries through diagnostic controls. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads.
+[M1](m1.md) verified authored definitions, stable IDs, validation, per-window sessions, command dispatch and Office 2024 appearance. The original Ctrl+5 diagnostic exercised both libraries. The [M1 Intel measurements](performance.md#m1-verification) cover idle behavior and the original M0 workloads.
 
-**[M2-E](m2.md#m2-e-accessibility-and-language) adds live language switching and Windows event verification.** Run the showcase with `--m2-preview` and press Ctrl+5. Try Language, RTL, Lock Home and Lock Clipboard. The preview combines [fixed layout](m2.md#m2-a-fixed-layout), [the GPUI mount](m2.md#m2-b-gpui-preview), [visual composition](m2.md#m2-c-visual-composition) and [input and focus](m2.md#m2-d-input-and-focus). Track missing Windows structure and offscreen signals, intermittent foreground focus reporting and silent native capture loss before sign-off.
+**[M2-F](m2.md#m2-f-switch-foundations) makes the reusable ribbon the only Foundations page.** Run the showcase and press Ctrl+5. Try Language, RTL, Lock Home and Lock Clipboard. The page combines [fixed layout](m2.md#m2-a-fixed-layout), [the GPUI mount](m2.md#m2-b-gpui-preview), [visual composition](m2.md#m2-c-visual-composition), [input and focus](m2.md#m2-d-input-and-focus) and [accessibility and language](m2.md#m2-e-accessibility-and-language). Track missing Windows structure and offscreen signals, intermittent foreground focus reporting and silent native capture loss before sign-off.
 
-**Next is M2-F (High)** to make the reusable controls the default Foundations page and retire the M1 presenters. Keep Ctrl+1 through Ctrl+4 and add separate [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance) in G. See the [seven slices and effort levels](m2.md#implementation-sequence).
+**Next is M2-G (High)** for [active ribbon and resize measurements](m2.md#integrated-gpu-acceptance) and milestone review. See the [seven slices and effort levels](m2.md#implementation-sequence).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -38,7 +38,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | M0 | GPUI technical proof of concept | Integrated graphics costs, input, platform limits, visual tests and owner decision |
 | [M1](m1.md) | Ribbon core and Office 2024 | Identity, session behavior, theme roles, logical metrics and an integrated GPU showcase check |
 | [M2](m2.md) | Reusable classic GPUI ribbon, tabs, groups, buttons, toggles and launchers | Fixed Small, Medium and Large presentations, Office 2024, host delivery, keyboard, UIA, RTL, DPI and active Intel costs |
-| M3 | Adaptive layout, collapsing, overflow and scrolling | Reuse measured widths, add deterministic size tiers, dedicated scroll controls and smooth physical scrolling |
+| M3 | Adaptive layout, collapsing, overflow and scrolling | Reuse measured widths, add deterministic size tiers, separate scroll buttons and animated scrolling for both the tab headers and ribbon body |
 | M4 | Split buttons, dropdowns, galleries and inputs | Popup boundaries, dismissal, editing and IME |
 | M5 | Simplified mode | Priority, overflow, toggles and temporary expansion |
 | M6 | Quick Access Toolbar and contextual tabs | Stable ordering, overflow and icon tint |
@@ -51,5 +51,15 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | M13 | RibbonKit Studio | Standalone visual editor, preview and round trips for ribbons and merge sources |
 | M14 | Linux and macOS validation | Full input, typography, windowing, rendering and packaging matrix |
 | M15 | Release stabilization | Distribution notices, API documentation, migration and regression gates |
+
+### M3 scrolling and animation
+
+Give the tab strip and ribbon body independent left and right scroll buttons. Show each direction only while more content is reachable. Support press and hold, RTL, wheel and horizontal touchpad input. Animate discrete scrolls, retarget repeated input from the current position, and keep direct panning responsive. Preserve immediate keyboard and automation focus reveal. Respect reduced motion, stop requesting frames at rest and check both paths on Intel.
+
+The WPF template in `Controls.RibbonChrome.xaml` binds separate repeat buttons to `PART_TabScroll` and `PART_ContentScroll`. `RibbonScrollContentHost.cs` accumulates targets and invalidates superseded animations. Compare both hosts with `RibbonGroupsPanelTests.cs` and `CrystalContextualTests.cs` when planning M3.
+
+Plan a separate motion review for the sliding selection marker and the incoming tab content. WPF defines `TabMarker`, `TabSwitch` and `RibbonScroll` independently in `RibbonAnimation.cs`. Its subtle settings use 130 ms for the incoming content and 160 ms for scrolling. Use these as comparison points. Validate interruption, focus and hit testing on the moving surface before choosing Rust timings.
+
+### Longer-term research
 
 Run smaller cross-platform checks before M14 as hosts become available. Animated layout and theme transitions, vector icon animation, high-refresh rendering, unified workspace composition and GPU Glass or Crystal remain research topics. Measure each on integrated graphics and retain a simpler path when necessary.

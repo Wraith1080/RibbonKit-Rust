@@ -12,9 +12,9 @@ Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](c
 
 `Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.
 
-Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text shaper and icon availability. Call `theme.metrics().layout(&session, &mut measurer)?` to obtain natural sizes and logical rectangles for the visible headers and selected groups. On resize use `theme.metrics().frame(&plan, width)` to recalculate viewports. Use `rect.left(direction, width)` to mirror coordinates at the host boundary. The [layout tests](crates/ribbonkit-themes/tests/layout.rs) demonstrate both densities with deterministic text extents. The current Ctrl+5 page still uses its M1 diagnostic geometry.
+Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text shaper and icon availability. Call `theme.metrics().layout(&session, &mut measurer)?` to obtain natural sizes and logical rectangles for the visible headers and selected groups. On resize use `theme.metrics().frame(&plan, width)` to recalculate viewports. Use `rect.left(direction, width)` to mirror coordinates at the host boundary. The [layout tests](crates/ribbonkit-themes/tests/layout.rs) demonstrate both densities with deterministic text extents.
 
-## Mount the GPUI preview
+## Mount the GPUI ribbon
 
 The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See [M2-D input and focus](docs/m2.md#m2-d-input-and-focus) for host shortcuts and capture limitations.
 
@@ -61,33 +61,33 @@ cargo run --offline --locked --release -p showcase
 | Ctrl+2 · Scrolling | Scroll horizontally, vertically or diagonally over the grid. Watch the input units and use Reset position. |
 | Ctrl+3 · Typography | Compare scripts, font fallback and baseline measurements. Mirror the sample rows. |
 | Ctrl+4 · Window & effects | Choose a backdrop. Try Escape, a second click, outside click and switching windows. The OS controls the final material. |
-| Ctrl+5 · Foundations | Try both Bold placements, Paste and the Font launcher. Compare host writes, Office 2024 settings, RTL and the Indonesian Bold label. |
+| Ctrl+5 · Foundations | Try both Bold placements, Paste and the Font launcher. Compare host writes, Office 2024 settings, RTL and live language changes. |
 | Ctrl+D | Switch between the showcase light and dark palettes. |
 | Tab / Shift+Tab / Enter / Space | Traverse and activate controls. Focus cycles inside the open backdrop list. |
 | `cargo run --locked -p showcase -- --native` | Compare system chrome with the default custom Windows caption. |
 
-## Try the ribbon model
+## Try the ribbon
 
-The default Ctrl+5 page uses the M1 diagnostic. To try the M2 controls instead, run the following command and press **Ctrl+5**.
+Run the showcase from the repository root and press **Ctrl+5**. [Foundations](apps/showcase/src/foundation/mount.rs) creates the reusable ribbon on first visit and retains it when you change pages. The former preview flag has been removed.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
-cargo run --offline --locked -p showcase -- --m2-preview
+cargo run --offline --locked
 ```
 
 Run the helper once in each new PowerShell session from the repository root. In this checkout it selects the populated workspace cache when `CARGO_HOME` is unset. If the selected cache is incomplete, run `cargo fetch --locked --target x86_64-pc-windows-msvc` in that same session before using `--offline`.
 
-Look for **Ribbon preview**. Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
+Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
 
-Choose **Narrow** to constrain the preview to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. Adaptive reductions and overflow belong to M3.
+Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. M3 adds adaptive sizing, overflow and dedicated buttons with animated scrolling for both the body and the tab headers.
 
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
 On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
 
-Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Try **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the preview band.
+Choose **Hide Home** to force selection to View. **Show Home** restores the tab, then selecting Home brings the controls back. Try **RTL**, **Touch**, **Teal accent**, **Color title** and **Ctrl+D** to check that the command state survives. Color title changes only the title band.
 
-In the M2 preview, press **Language · EN** repeatedly to cycle through Indonesian, Arabic, Hebrew, mixed scripts and English. Turn on **RTL** separately to mirror the controls. **Lock Clipboard** disables the group. **Lock Home** disables the entire tab while preserving its selection and checked state. The default M1 diagnostic retains **Bold / Tebal**.
+Press **Language · EN** repeatedly to cycle through Indonesian, Arabic, Hebrew, mixed scripts and English. Turn on **RTL** separately to mirror the controls. **Lock Clipboard** disables the group. **Lock Home** disables the entire tab while preserving its selection and checked state.
 
 ## Verify
 
@@ -104,31 +104,30 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` for eight separate PNGs under `artifacts/foundation`. It checks Ctrl+5, Ctrl+D, focus recovery and colors at the minimum window size in light Compact LTR and dark Touch RTL. Append `--m2-preview` to capture the reusable controls under `artifacts/m2-preview`. The 32 images cover seven combinations of language, appearance, density and direction at four scales, plus four narrow pointer states at 125%.
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon at the minimum window size. Output goes to `artifacts/foundation`. The 32 images cover seven combinations of language, appearance, density and direction at four scales, plus four narrow pointer states at 125%.
 
 On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It closes the test window when finished.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
 cargo build --locked -p showcase
-.\scripts\Test-Foundation.ps1
-.\scripts\Test-Foundation.ps1 -M2Preview -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
+.\scripts\Test-Foundation.ps1 -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 .\scripts\Test-Foundation.ps1 -Accessibility -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 ```
 
-Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. The separate `-Accessibility` audit opens the preview, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
+Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. Add `-Native` to exercise the system caption. The separate `-Accessibility` audit opens Foundations, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
 
 ## Measure integrated graphics
 
 The Cargo package is still `showcase`. The executable is now `ribbonkit-showcase.exe`. On the work laptop, Windows and GPUI selected different GPUs for identical binaries with different filenames. Check the actual adapter in the sidebar or the `gpu_device` output.
 
-After building release, repeat the [M1 measurements](docs/performance.md#m1-verification) with the following command. On other laptops, substitute the exact name of the integrated adapter. Choose a fresh run name each time to preserve earlier results.
+After building release, run the [M1 workloads](docs/performance.md#m1-verification) against the current build with the following command. On other laptops, substitute the exact name of the integrated adapter. Choose a fresh run name each time to preserve earlier results.
 
 ```powershell
 .\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload idle,motion,scroll,resize,foundation -Repeat 3 -RunName review-01
 ```
 
-Omit `-Workload` to run the original four workloads. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
+Omit `-Workload` to run the original four workloads. The `foundation` workload now mounts the reusable view. For a short diagnostic, set `$env:RIBBONKIT_TRACE_IDLE = '1'` before running `cargo run --release --locked -- --probe=foundation` or `--probe=idle`. Clear it afterward with `Remove-Item Env:RIBBONKIT_TRACE_IDLE`. Each root render during the sample reports changes in pointer position, hover, focus, activation, visibility, window bounds and scale since the previous sample. The trace records no keystrokes or coordinates. It cannot attribute a redraw to a specific process or measure GPU utilization.
 
 ## Project notes
 

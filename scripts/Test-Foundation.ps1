@@ -4,14 +4,13 @@
 param(
     [ValidateSet('debug','release')][string]$Profile = 'debug',
     [string]$ExpectedAdapter,
-    [switch]$M2Preview,
+    [switch]$Native,
     [switch]$Accessibility
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if ($Accessibility) {
-    $M2Preview = $true
     if (-not ('FoundationEvents' -as [type])) {
         Add-Type -AssemblyName WindowsBase
         $refs = [AppDomain]::CurrentDomain.GetAssemblies() |
@@ -51,21 +50,19 @@ public static class RibbonKitTestWindow {
 function Find-FoundationNode([string]$Id) {
     $property = [Windows.Automation.AutomationElement]::AutomationIdProperty
     $value = "foundation.$Id"
-    if ($Id -eq 'Foundations') {
+    if ($Id -in 'Foundations','Scrolling') {
         $property = [Windows.Automation.AutomationElement]::NameProperty
         $value = $Id
-    } elseif ($M2Preview) {
-        if ($Id -like 'panel.*') {
-            $value = "rk/foundation/panel/tab.$($Id.Substring(6))"
-        } elseif ($Id -like 'tab.*') {
-            $value = "rk/foundation/tab/$Id"
-        } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
-            $value = "rk/foundation/placement/$Id"
-        } elseif ($Id -in 'strip', 'root') {
-            $value = "rk/foundation/$Id"
-        } elseif ($Id -like 'group.*') {
-            $value = "rk/foundation/group/$Id"
-        }
+    } elseif ($Id -like 'panel.*') {
+        $value = "rk/foundation/panel/tab.$($Id.Substring(6))"
+    } elseif ($Id -like 'tab.*') {
+        $value = "rk/foundation/tab/$Id"
+    } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
+        $value = "rk/foundation/placement/$Id"
+    } elseif ($Id -in 'strip', 'root') {
+        $value = "rk/foundation/$Id"
+    } elseif ($Id -like 'group.*') {
+        $value = "rk/foundation/group/$Id"
     }
     $query = [Windows.Automation.PropertyCondition]::new($property, $value)
     $node = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $query)
@@ -85,7 +82,8 @@ function Wait-FoundationState([string]$Description, [scriptblock]$Condition) {
             $detail = $_.Exception.Message
         }
     } while ($timer.Elapsed.TotalSeconds -lt 5)
-    throw "Timed out waiting for $Description. $detail"
+    $observed = try { (Find-FoundationNode result).Current.Name } catch { $_.Exception.Message }
+    throw "Timed out waiting for $Description. $detail Last showcase result was $observed"
 }
 
 function Invoke-FoundationControl([string]$Id) {
@@ -138,7 +136,7 @@ function Send-FoundationClick([string]$Id, [double]$HorizontalFraction = 0.5) {
 function Assert-FoundationState([int]$Count, [string]$Last, [bool]$Checked, [bool]$Enabled = $true) {
     $noun = if ($Count -eq 1) { 'execution' } else { 'executions' }
     $expected = "$Count $noun, last activation $Last, checked $Checked"
-    if ($M2Preview) { $expected += ", clicks $($Count + $extraClicks)" }
+    $expected += ", clicks $($Count + $extraClicks)"
     Wait-FoundationState $expected {
         if ((Find-FoundationNode result).Current.Name -ne $expected) { return $false }
         foreach ($id in 'bold.primary', 'bold.favorite') {
@@ -155,7 +153,7 @@ function Assert-FoundationState([int]$Count, [string]$Last, [bool]$Checked, [boo
     Write-Output "$expected, label $boldName, enabled $Enabled"
 }
 
-function Assert-PreviewSelection([string]$Id) {
+function Assert-RibbonSelection([string]$Id) {
     Wait-FoundationState "single selection $Id" {
         $list = Find-FoundationNode strip
         $selection = (Find-FoundationNode $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
@@ -168,8 +166,8 @@ function Assert-PreviewSelection([string]$Id) {
     }
 }
 
-function Assert-PreviewControls {
-    Assert-PreviewSelection tab.home
+function Assert-RibbonControls {
+    Assert-RibbonSelection tab.home
     foreach ($entry in @{'root'='Document commands'; 'group.font'='Font'; 'paste.favorite'='Paste'; 'font.launcher'='More font options'}.GetEnumerator()) {
         $node = Find-FoundationNode $entry.Key
         if ($node.Current.Name -ne $entry.Value) { throw "Wrong name for $($entry.Key)" }
@@ -181,10 +179,10 @@ function Assert-PreviewControls {
     foreach ($id in 'font.launcher','paste.favorite') {
         $null = (Find-FoundationNode $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     }
-    Write-Output 'Preview names, selection container, Invoke and Toggle patterns verified'
+    Write-Output 'Ribbon names, selection container, Invoke and Toggle patterns verified'
 }
 
-function Assert-PreviewViewport {
+function Assert-RibbonViewport {
     $full = (Find-FoundationNode editing.select).Current.BoundingRectangle
     $group = (Find-FoundationNode group.favorites).Current.BoundingRectangle
     Invoke-FoundationControl narrow
@@ -217,30 +215,30 @@ function Assert-PreviewViewport {
     Write-Output 'RTL clipping, focus reveal, pointer hit, scroll reset and launcher padding verified'
 }
 
-function Assert-PreviewInput {
+function Assert-RibbonInput {
     # The preceding viewport check leaves RTL and Touch enabled.
     Invoke-FoundationControl narrow
     (Find-FoundationNode tab.home).SetFocus()
     Start-Sleep -Milliseconds 150
     Send-ShowcaseKey 37 # Left in RTL selects View
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Send-ShowcaseKey 36 # Home
-    Assert-PreviewSelection tab.home
+    Assert-RibbonSelection tab.home
     Send-ShowcaseKey 40 # Down into Bold
     Send-ShowcaseKey 40 # Down to launcher
     Send-ShowcaseKey 13
     Assert-FoundationState 11 font.launcher $false
     Send-ShowcaseKey 27 # Escape back to strip
     Send-ShowcaseKey 35 # End
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Send-ShowcaseKey 37 # Wrap to Home
-    Assert-PreviewSelection tab.home
+    Assert-RibbonSelection tab.home
     Invoke-FoundationControl direction
     Invoke-FoundationControl density
     (Find-FoundationNode tab.home).SetFocus()
     Start-Sleep -Milliseconds 150
     Send-ShowcaseKey 39
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Send-ShowcaseKey 37
     Send-ShowcaseKey 40
     Send-ShowcaseKey 39 # Large Bold to Small Bold
@@ -298,7 +296,7 @@ function Test-FoundationInput {
     $extraClicks = 0
     $boldName = 'Bold'
     Assert-FoundationState 0 None $false
-    if ($M2Preview) { Assert-PreviewControls }
+    Assert-RibbonControls
     Send-FoundationClick bold.primary
     Assert-FoundationState 1 bold.primary $true
     (Find-FoundationNode bold.primary).SetFocus()
@@ -322,7 +320,7 @@ function Test-FoundationInput {
     # Tab from View skips disabled primary Bold and lands on the launcher.
     (Find-FoundationNode tab.view).SetFocus()
     Start-Sleep -Milliseconds 200
-    if ($M2Preview) { Assert-PreviewSelection tab.home }
+    Assert-RibbonSelection tab.home
     Send-ShowcaseKey 9
     Send-ShowcaseKey 13
     Assert-FoundationState 5 font.launcher $true $false
@@ -338,56 +336,60 @@ function Test-FoundationInput {
     Assert-FoundationState 6 paste.favorite $true
     foreach ($id in 'direction', 'density', 'title', 'accent') { Invoke-FoundationControl $id }
     Assert-FoundationState 6 paste.favorite $true
-    if ($M2Preview) {
-        (Find-FoundationNode paste.favorite).SetFocus()
-        Start-Sleep -Milliseconds 200
-        # Sample the HWND separately. AccessKit can still report a focused
-        # descendant while the window is transitioning to the background.
-        try {
-            Wait-FoundationState 'keyboard focus on Paste while foreground' {
-                (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus -or
-                    [RibbonKitTestWindow]::GetForegroundWindow() -ne $hwnd
-            }
-        } catch {
-            $focused = [Windows.Automation.PropertyCondition]::new(
-                [Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
-            $node = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focused)
-            $id = if ($node) { $node.Current.AutomationId } else { '<none>' }
-            throw "$($_.Exception.Message) Focused showcase descendant: $id"
+    (Find-FoundationNode paste.favorite).SetFocus()
+    Start-Sleep -Milliseconds 200
+    # Sample the HWND separately. AccessKit can still report a focused
+    # descendant while the window is transitioning to the background.
+    try {
+        Wait-FoundationState 'keyboard focus on Paste while foreground' {
+            (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus -or
+                [RibbonKitTestWindow]::GetForegroundWindow() -ne $hwnd
         }
-        if ([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd -and
-            (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus) {
-            Write-Output 'Foreground UIA keyboard focus verified'
-        } else {
-            Write-Output 'Background or transitioning window, checking focus by key delivery only'
-        }
-        # A later UIA pattern call can focus its own target. Check SetFocus first.
-        Send-ShowcaseKey 13
-        Assert-FoundationState 7 paste.favorite $true
+    } catch {
+        $focused = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+        $node = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $focused)
+        $id = if ($node) { $node.Current.AutomationId } else { '<none>' }
+        throw "$($_.Exception.Message) Focused showcase descendant: $id"
     }
-    Invoke-FoundationControl bold.favorite
-    if ($M2Preview) {
-        Assert-FoundationState 8 bold.favorite $false
-        Invoke-FoundationControl tab.view
-        Assert-PreviewSelection tab.view
-        Invoke-FoundationControl view.launcher
-        $extraClicks++
-        Wait-FoundationState 'event-only launcher click with no execution' {
-            (Find-FoundationNode result).Current.Name -eq '8 executions, last activation view.launcher, checked False, clicks 9'
-        }
-        Invoke-FoundationControl tab.home
-        Assert-PreviewSelection tab.home
-        Assert-FoundationState 8 view.launcher $false
-        Assert-PreviewViewport
-        Assert-PreviewInput
+    if ([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd -and
+        (Find-FoundationNode paste.favorite).Current.HasKeyboardFocus) {
+        Write-Output 'Foreground UIA keyboard focus verified'
     } else {
-        Assert-FoundationState 7 bold.favorite $false
+        Write-Output 'Background or transitioning window, checking focus by key delivery only'
     }
+    # A later UIA pattern call can focus its own target. Check SetFocus first.
+    Send-ShowcaseKey 13
+    Assert-FoundationState 7 paste.favorite $true
+    Invoke-FoundationControl bold.favorite
+    Assert-FoundationState 8 bold.favorite $false
+    Invoke-FoundationControl tab.view
+    Assert-RibbonSelection tab.view
+    Invoke-FoundationControl view.launcher
+    $extraClicks++
+    Wait-FoundationState 'event-only launcher click with no execution' {
+        (Find-FoundationNode result).Current.Name -eq '8 executions, last activation view.launcher, checked False, clicks 9'
+    }
+    Invoke-FoundationControl tab.home
+    Assert-RibbonSelection tab.home
+    Assert-FoundationState 8 view.launcher $false
+    Assert-RibbonViewport
+    Assert-RibbonInput
+    Invoke-FoundationControl Scrolling
+    Wait-FoundationState 'ribbon removed on page exit' {
+        $rootId = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::AutomationIdProperty, 'rk/foundation/root')
+        $null -eq $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $rootId)
+    }
+    Invoke-FoundationControl Foundations
+    Assert-FoundationState 14 bold.primary $true
+    Assert-RibbonSelection tab.home
+    Write-Output 'Page switch retained the ribbon session and activation log'
 }
 
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
 $info = [Diagnostics.ProcessStartInfo]::new($exe)
-if ($M2Preview) { $info.Arguments = '--m2-preview' }
+if ($Native) { $info.Arguments = '--native' }
 $info.UseShellExecute = $false
 $info.RedirectStandardOutput = $true
 $info.CreateNoWindow = $true
@@ -401,7 +403,7 @@ try {
     }
     $hwnd = $app.MainWindowHandle
     if ($Accessibility) {
-        # Enter the already running preview through the keyboard before
+        # Enter the running showcase through the keyboard before
         # making our first UIA call. No activation via an automation pattern.
         Start-Sleep -Milliseconds 800
         foreach ($step in 1..5) { Send-ShowcaseKey 9 }

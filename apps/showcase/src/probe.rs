@@ -94,7 +94,7 @@ impl Showcase {
             let Ok(original_size) = view.update_in(cx, |this, window, cx| {
                 let idle = matches!(workload, Workload::Idle | Workload::Foundation);
                 this.probe = Some(Probe {
-                    ribbon: this.foundation.diagnostics(cx),
+                    ribbon: this.ribbon_diagnostics(cx),
                     previous: (idle && std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
                         .then(|| IdleSnapshot::read(window, cx)),
                     workload,
@@ -116,7 +116,7 @@ impl Showcase {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = view.update_in(cx, |this, window, cx| {
                 if let Some(probe) = this.probe.take() {
-                    if let (Some(start), Some(end)) = (probe.ribbon, this.foundation.diagnostics(cx)) {
+                    if let (Some(start), Some(end)) = (probe.ribbon, this.ribbon_diagnostics(cx)) {
                         println!("ribbon_renders={} projections={} intrinsic_requests={} intrinsic_misses={} arrangements={} entries={} handles={}",
                             end.renders - start.renders, end.projections - start.projections,
                             end.requests - start.requests, end.misses - start.misses,

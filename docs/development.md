@@ -10,6 +10,7 @@ On 15 December 2026, [the published GPUI version history](https://docs.rs/crate/
 
 - [GPUI starter and examples](https://gpui.rs/docs/) use gpui for views and gpui_platform for the application entry point. The platform dependency includes font-kit, Wayland and X11 for future desktop work. Windows selects its native backend. No Git patches or third-party GPUI fork are in use.
 - [Windows setup](https://gpui.rs/docs/platforms/windows/) describes the SDK and shader compiler. If automatic detection fails, use Developer PowerShell and point GPUI_FXC_PATH to the installed SDK's x64 fxc.exe.
+- Showcase unit tests enable GPUI test-support through a dev dependency, matching ribbonkit-gpui. Ordinary builds do not enable it.
 - The optional visual-tests feature adds the upstream test paths and explicitly uses image 0.25.10 for PNG cropping and encoding. Its additional packages need an initial fetch. The interactive showcase uses the default features.
 - [GPUI Kit](https://github.com/longbridge/gpui-kit) brings its own GPUI version, base behavior, styled components, assets, test integration and AccessKit helpers. It is worth evaluating for Studio's property grids or editor shell. For the ribbon, first evaluate renderer, interaction and accessibility without inheriting a second theme or version policy. Check for duplicate GPUI types before adopting Kit.
 - For Linux and macOS, follow the upstream platform setup and test on real hosts. The known Windows configuration alone makes no portability claim.

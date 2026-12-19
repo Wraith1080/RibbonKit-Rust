@@ -6,15 +6,11 @@ use std::{path::Path, time::Instant};
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 560;
 
-pub fn run(foundation: bool, m2: bool) {
+pub fn run(foundation: bool) {
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
     let app = gpui::Application::new_inaccessible(gpui_platform::current_platform(false));
-    let app = if m2 {
-        app.with_assets(crate::foundation::Assets)
-    } else {
-        app
-    };
+    let app = app.with_assets(crate::foundation::Assets);
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
@@ -41,9 +37,6 @@ pub fn run(foundation: bool, m2: bool) {
                 move |window, cx| {
                     cx.new(|cx| {
                         let mut demo = Showcase::new(window, cx, Instant::now(), true, None);
-                        if m2 {
-                            demo.mount_preview(window, cx);
-                        }
                         demo.preview = Some(size(px(scene_width as f32), px(scene_height as f32)));
                         demo
                     })
@@ -86,24 +79,19 @@ pub fn run(foundation: bool, m2: bool) {
                         .expect("exercise foundation shortcut");
                     }
                     handle
-                        .update(cx, |this, window, cx| {
+                        .update(cx, |this, _, _| {
                             assert!(this.page == Page::Foundation && this.dark);
-                            if !m2 {
-                                this.check_foundation_focus(window, cx);
-                            }
                         })
-                        .expect("check focus recovery");
+                        .expect("check page and theme shortcuts");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if m2 {
-                    "../../artifacts/m2-preview"
-                } else if foundation {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if foundation {
                     "../../artifacts/foundation"
                 } else {
                     "../../artifacts/dpi"
                 });
                 std::fs::create_dir_all(&out).expect("create capture directory");
                 for percent in [100, 125, 150, 200] {
-                    let scenes: &[(Page, &str)] = if m2 {
+                    let scenes: &[(Page, &str)] = if foundation {
                         &[
                             (Page::Foundation, "light-compact-ltr"),
                             (Page::Foundation, "dark-touch-rtl"),
@@ -112,11 +100,6 @@ pub fn run(foundation: bool, m2: bool) {
                             (Page::Foundation, "arabic-rtl"),
                             (Page::Foundation, "hebrew-rtl"),
                             (Page::Foundation, "mixed-ltr"),
-                        ]
-                    } else if foundation {
-                        &[
-                            (Page::Foundation, "light-compact-ltr"),
-                            (Page::Foundation, "dark-touch-rtl"),
                         ]
                     } else {
                         &[
@@ -131,16 +114,15 @@ pub fn run(foundation: bool, m2: bool) {
                                 this.page = page;
                                 this.rtl = page == Page::Type;
                                 this.dark = page == Page::Window || name.starts_with("dark-");
-                                if m2 {
-                                    this.foundation.capture_preview(
-                                        this.dark,
+                                if foundation {
+                                    let dark = this.dark;
+                                    this.foundation_mut().capture(
+                                        dark,
                                         name.contains("-touch-"),
                                         name,
                                         window,
                                         cx,
                                     );
-                                } else if foundation {
-                                    this.foundation.capture(this.dark);
                                 }
                                 this.popup = page == Page::Window;
                                 window.set_scale_factor(percent as f32 / 100.);
@@ -171,19 +153,17 @@ pub fn run(foundation: bool, m2: bool) {
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
-                        if m2 {
-                            verify_preview(&scene, percent, name);
-                        } else if foundation {
-                            verify_foundation(&scene, percent, name == "dark-touch-rtl");
+                        if foundation {
+                            verify_foundation(&scene, percent, name);
                         }
                         println!("{name} {percent}% {w}x{h}");
                     }
                 }
-                if m2 {
+                if foundation {
                     handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;
-                            this.foundation.capture_narrow(window, cx);
+                            this.foundation_mut().capture_narrow(window, cx);
                             window.set_scale_factor(1.25);
                             cx.notify();
                         })
@@ -248,13 +228,13 @@ fn check_pointer_layers(
     ] {
         window.dispatch_event(event, cx);
         window.draw(cx).clear(cx);
-        let image = window.render_to_image().expect("read narrow preview");
+        let image = window.render_to_image().expect("read narrow ribbon");
         let scaled = |v: u32| (v * 125 + 50) / 100;
         let scene =
             image::imageops::crop_imm(&image, 0, 0, scaled(width), scaled(height)).to_image();
         scene
             .save(out.join(format!("narrow-{name}-125.png")))
-            .expect("write narrow preview");
+            .expect("write narrow ribbon");
         assert_eq!(
             scene.get_pixel(scaled(405), scaled(211)).0,
             expected,
@@ -271,7 +251,7 @@ fn check_pointer_layers(
 
 // Check representative interiors and the presence of tinted SVGs. Avoid
 // exact glyph comparisons across different Windows rasterizers and scales.
-fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
+fn verify_foundation(scene: &image::RgbaImage, scale: u32, name: &str) {
     let at = |x: u32, y: u32| scene.get_pixel(x * scale / 100, y * scale / 100).0;
     let dark = name.starts_with("dark-");
     let touch = name.contains("-touch-");
@@ -324,7 +304,7 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
     }
     if !dark {
         // The shadow crosses the strip seam and fades below the card.
-        // Sample away from the selected marker and the preview frame.
+        // Sample away from the selected marker and the ribbon frame.
         let (top, bottom) = if touch { (189, 357) } else { (177, 287) };
         let above = at(550, top - 4)[1];
         let below = at(550, bottom)[1];
@@ -366,7 +346,7 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
     };
     assert!(
         (y - 4..=y + 4).any(|y| at(x, y) == marker),
-        "preview marker in {name} at {scale}%"
+        "ribbon marker in {name} at {scale}%"
     );
     for (x, y) in icons {
         let ink = (x - 7..=x + 7).any(|x| {
@@ -395,41 +375,5 @@ fn verify_preview(scene: &image::RgbaImage, scale: u32, name: &str) {
             b.saturating_sub(r) > 50
         });
         assert!(ring, "keyboard contour at {scale}%");
-    }
-}
-
-// Sample solid interiors at the minimum logical size. Keep glyph rasterization
-// out of the assertions and allow a few pixels of vertical font variation.
-fn verify_foundation(scene: &image::RgbaImage, scale: u32, dark_rtl: bool) {
-    let at = |x: u32, y: u32| scene.get_pixel(x * scale / 100, y * scale / 100).0;
-    let (marker_x, marker_y, marker, body, footer_y) = if dark_rtl {
-        (
-            706,
-            187,
-            [0x75, 0xb6, 0xe8, 255],
-            [0x20, 0x20, 0x20, 255],
-            502,
-        )
-    } else {
-        (246, 177, [0x2b, 0x57, 0x9a, 255], [255; 4], 460)
-    };
-    assert_eq!(at(231, 215), body, "body at {scale}%");
-    assert!(
-        (marker_y - 4..=marker_y + 4).any(|y| at(marker_x, y) == marker),
-        "selected tab at {scale}%"
-    );
-    assert!(
-        (footer_y - 4..=footer_y + 4).any(|y| at(215, y) == marker),
-        "footer at {scale}%"
-    );
-    if dark_rtl {
-        // The large checked Bold has moved right of the smaller favorite.
-        for (x, y) in [(580, 225), (370, 261)] {
-            assert_eq!(
-                at(x, y),
-                [0x23, 0x3f, 0x59, 255],
-                "checked fill at {scale}%"
-            );
-        }
     }
 }

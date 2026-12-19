@@ -74,7 +74,7 @@ function Assert-Language([string]$Locale, [string]$Tab, [string]$Bold) {
 $extraClicks = 0
 $boldName = 'Bold'
 Assert-FoundationState 0 None $false
-Assert-PreviewControls
+Assert-RibbonControls
 Assert-HomeTree
 Assert-Language en-US Home Bold
 Write-Output 'Late attachment, single selected panel, ordered tree, names, bounds and patterns verified'
@@ -122,7 +122,7 @@ try {
     Assert-Blocked { $copy.Invoke() } ([Windows.Automation.ElementNotEnabledException])
     Invoke-FoundationControl lock-clipboard
     Invoke-FoundationControl lock-home
-    Assert-PreviewSelection tab.home
+    Assert-RibbonSelection tab.home
     Assert-FoundationState 2 bold.favorite $true $false
     foreach ($id in 'tab.home','panel.home','group.font','font.launcher','paste.favorite') {
         $c = (Find-FoundationNode $id).Current
@@ -132,7 +132,7 @@ try {
     Invoke-FoundationControl lock-home
     Assert-HomeTree
     Invoke-FoundationControl tab.view
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Assert-Event Selected tab/tab.view
     Assert-Event IsSelected tab/tab.home
     Assert-Event IsSelected tab/tab.view
@@ -183,11 +183,11 @@ try {
     foreach ($i in 1..3) {
         foreach ($id in 'tab.view','tab.home') {
             (Find-FoundationNode $id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-            Assert-PreviewSelection $id
+            Assert-RibbonSelection $id
         }
     }
     Invoke-FoundationControl visibility
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Assert-Children strip 'tab/tab.view'
     $remaining = Find-FoundationNode tab.view
     if ($remaining.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::PositionInSetProperty) -ne 1 -or
@@ -195,7 +195,7 @@ try {
         throw 'Hidden Home still occupies a position in the tab strip'
     }
     Invoke-FoundationControl visibility
-    Assert-PreviewSelection tab.view
+    Assert-RibbonSelection tab.view
     Invoke-FoundationControl tab.home
     Assert-HomeTree
     Assert-FoundationState 3 editing.select $true

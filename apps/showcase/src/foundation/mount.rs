@@ -1,14 +1,17 @@
-//! Temporary M2 consumer. Only the host owns assets, settings and command effects.
-use super::{BOLD, Foundation, Language, PASTE, Setting};
+//! Mount the editor ribbon on first use and retain its session across page changes.
+#[cfg(feature = "visual-tests")]
+use super::Language;
+use super::{Demo, Foundation, Setting};
 use crate::{Page, Showcase, editor};
 use gpui::{App, AssetSource, Context, SharedString, Window, prelude::*};
 use ribbonkit_core::{
     Command, CommandKind, ControlSize, Group, GroupLayout, Launcher, Placement, RibbonSession,
-    Target, Update,
 };
 use ribbonkit_gpui::{Ribbon, RibbonOptions, SelectionChanged};
-use ribbonkit_themes::Direction;
 use std::borrow::Cow;
+
+const BOLD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h8a5 5 0 0 1 3 9 5 5 0 0 1-2 9H5zM9 6v4.5h3.5a2.25 2.25 0 0 0 0-4.5zM9 13.5V18h4a2.25 2.25 0 0 0 0-4.5z"/></svg>"#;
+const PASTE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="black" stroke-width="1.6" stroke-linejoin="round" fill="none"><path d="M7 5H4v16h16V5h-3M9 2h6v5H9zM8 12h8m-8 4h6"/></svg>"#;
 
 pub(crate) struct Assets;
 const ICONS: &[(&str, &[u8])] = &[
@@ -36,7 +39,7 @@ impl AssetSource for Assets {
     }
 }
 
-fn preview_session() -> RibbonSession {
+fn editor_session() -> RibbonSession {
     let mut draft = editor::editor();
     let home = &mut draft.tabs[0];
     home.groups[0].launcher.as_mut().unwrap().visible = true;
@@ -99,136 +102,88 @@ fn preview_session() -> RibbonSession {
             }
         }
     }
-    RibbonSession::new(draft.build().expect("valid preview fixture"))
+    RibbonSession::new(draft.build().expect("valid editor fixture"))
 }
 
 impl Showcase {
-    pub(crate) fn mount_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let language = self.foundation.language;
+    pub(crate) fn foundation(&self) -> &Foundation {
+        self.foundation.as_ref().expect("Foundations page mounted")
+    }
+
+    pub(crate) fn foundation_mut(&mut self) -> &mut Foundation {
+        self.foundation.as_mut().expect("Foundations page mounted")
+    }
+
+    pub(crate) fn ribbon_diagnostics(&self, cx: &App) -> Option<ribbonkit_gpui::RibbonDiagnostics> {
+        self.foundation.as_ref()?.ribbon.read(cx).diagnostics()
+    }
+
+    pub(crate) fn mount_foundation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(foundation) = &self.foundation {
+            foundation.suspend(false, window, cx);
+            return;
+        }
+        let mut demo = Demo::default();
+        demo.set_dark(self.dark);
+        let language = demo.language;
         let options = RibbonOptions::try_new("foundation", language.ribbon_name())
             .unwrap()
             .fallback_focus(self.navigation[Page::Foundation as usize].clone())
             .diagnostics(std::env::var_os("RIBBONKIT_TRACE_IDLE").is_some())
+            .theme(demo.theme.clone())
             .resources(language.resources());
         let host = cx.weak_entity();
         let ribbon = cx.new(|cx| {
             Ribbon::new(
-                preview_session(),
+                editor_session(),
                 options,
                 window,
                 cx,
                 move |activation, _, app| {
                     let _ = host.update(app, |this, cx| {
-                        let f = &mut this.foundation;
-                        if let Some(ribbon) = &f.mounted {
-                            f.demo.log.deliver(activation, ribbon.read(cx).session());
-                            cx.notify();
-                        }
+                        let f = this.foundation_mut();
+                        f.demo.log.deliver(activation, f.ribbon.read(cx).session());
+                        cx.notify();
                     });
                 },
             )
         });
         cx.subscribe(&ribbon, |_, _, _: &SelectionChanged, cx| cx.notify())
             .detach();
-        self.foundation.mounted = Some(ribbon);
-        self.foundation
-            .suspend(self.page != Page::Foundation, window, cx);
+        self.foundation = Some(Foundation { demo, ribbon });
     }
 }
 
 impl Foundation {
-    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut App) {
-        self.language = language;
-        self.mounted.as_ref().unwrap().update(cx, |r, cx| {
-            r.set_name(language.ribbon_name(), cx).unwrap();
-            r.set_resources(language.resources(), window, cx);
-        });
+    pub(crate) fn set_dark(&mut self, dark: bool, window: &mut Window, cx: &mut App) {
+        self.demo.set_dark(dark);
+        self.ribbon
+            .update(cx, |r, cx| r.set_theme(self.demo.theme.clone(), window, cx));
     }
 
-    pub(crate) fn diagnostics(&self, cx: &App) -> Option<ribbonkit_gpui::RibbonDiagnostics> {
-        self.mounted.as_ref()?.read(cx).diagnostics()
-    }
     pub(crate) fn suspend(&self, value: bool, window: &mut Window, cx: &mut App) {
-        if let Some(ribbon) = &self.mounted {
-            ribbon.update(cx, |r, cx| r.set_suspended(value, window, cx));
-        }
+        self.ribbon
+            .update(cx, |r, cx| r.set_suspended(value, window, cx));
     }
 
     pub(super) fn session<'a>(&'a self, cx: &'a App) -> &'a RibbonSession {
-        self.mounted
-            .as_ref()
-            .map_or(&self.demo.session, |r| r.read(cx).session())
+        self.ribbon.read(cx).session()
     }
 
-    pub(super) fn toggle(&mut self, option: Setting, window: &mut Window, cx: &mut App) -> bool {
-        let Some(ribbon) = &self.mounted else {
-            return self.demo.toggle(option);
-        };
-        if matches!(option, Setting::Language) {
-            self.set_language(self.language.next(), window, cx);
-            return true;
-        }
-        ribbon.update(cx, |r, cx| {
-            let bold = Target::Command("format.bold".into());
-            let update = match option {
-                Setting::LockHome | Setting::LockClipboard => {
-                    let target = if matches!(option, Setting::LockHome) {
-                        Target::Tab("tab.home".into())
-                    } else {
-                        Target::Group("group.clipboard".into())
-                    };
-                    let enabled = r.session().state(&target).unwrap().enabled;
-                    Update::Enabled(target, !enabled)
-                }
-                Setting::Disable => {
-                    Update::Enabled(bold.clone(), !r.session().state(&bold).unwrap().enabled)
-                }
-                Setting::Check => Update::Checked(
-                    "format.bold".into(),
-                    r.session().state(&bold).unwrap().checked != Some(true),
-                ),
-                Setting::TabVisibility => {
-                    let show = self.demo.hidden.is_some();
-                    let id = self
-                        .demo
-                        .hidden
-                        .take()
-                        .or_else(|| r.session().selected_tab().cloned())
-                        .unwrap();
-                    if !show {
-                        self.demo.hidden = Some(id.clone());
-                    }
-                    Update::Visible(Target::Tab(id), show)
-                }
-                _ => {
-                    self.demo.toggle(option);
-                    match option {
-                        Setting::Direction => r.set_direction(
-                            if self.demo.rtl {
-                                Direction::Rtl
-                            } else {
-                                Direction::Ltr
-                            },
-                            cx,
-                        ),
-                        _ => r.set_theme(self.demo.theme.clone(), window, cx),
-                    }
-                    return true;
-                }
-            };
-            r.apply([update], window, cx).unwrap()
-        })
+    pub(super) fn toggle(&mut self, option: Setting, window: &mut Window, cx: &mut App) {
+        self.ribbon
+            .update(cx, |r, cx| self.demo.toggle(option, r, window, cx))
     }
 
     #[cfg(feature = "visual-tests")]
     pub(crate) fn capture_narrow(&mut self, window: &mut Window, cx: &mut App) {
-        self.capture_preview(false, false, "light", window, cx);
+        self.capture(false, false, "light", window, cx);
         self.toggle(Setting::Narrow, window, cx);
         self.toggle(Setting::Check, window, cx);
     }
 
     #[cfg(feature = "visual-tests")]
-    pub(crate) fn capture_preview(
+    pub(crate) fn capture(
         &mut self,
         dark: bool,
         touch: bool,
@@ -244,7 +199,8 @@ impl Foundation {
             _ if dark => Language::Indonesian,
             _ => Language::English,
         };
-        self.set_language(language, window, cx);
+        self.ribbon
+            .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
         for (option, expected) in [
             (Setting::Touch, touch),
             (Setting::Direction, scene.ends_with("-rtl")),
@@ -258,7 +214,7 @@ impl Foundation {
             }
         }
         if touch && !dark {
-            let ribbon = self.mounted.as_ref().unwrap();
+            let ribbon = &self.ribbon;
             assert!(ribbon.update(cx, |r, cx| r.focus_entry(window, cx)));
             window.focus_next(cx);
         } else {

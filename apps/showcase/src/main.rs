@@ -87,7 +87,7 @@ struct Showcase {
     popup: bool,
     backdrop: WindowBackgroundAppearance,
     motion: Motion,
-    foundation: foundation::Foundation,
+    foundation: Option<foundation::Foundation>,
     scroll: ScrollHandle,
     last_input: String,
     adapter: String,
@@ -152,13 +152,16 @@ impl Showcase {
             popup: false,
             backdrop: WindowBackgroundAppearance::Opaque,
             motion: Motion::default(),
-            foundation: foundation::Foundation::new(cx),
+            foundation: None,
             scroll: ScrollHandle::new(),
             last_input: "Waiting for wheel or touchpad input".into(),
             adapter,
             probe: None,
             preview: None,
         };
+        if app.page == Page::Foundation {
+            app.mount_foundation(window, cx);
+        }
         if let Some(workload) = workload {
             app.schedule_probe(workload, window, cx);
         }
@@ -168,8 +171,11 @@ impl Showcase {
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let changed = self.page != page;
         if changed {
-            self.foundation
-                .suspend(page != Page::Foundation, window, cx);
+            if page == Page::Foundation {
+                self.mount_foundation(window, cx);
+            } else if self.page == Page::Foundation {
+                self.foundation().suspend(true, window, cx);
+            }
         }
         let popup = std::mem::take(&mut self.popup);
         self.page = page;
@@ -186,7 +192,9 @@ impl Showcase {
 
     fn theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = !self.dark;
-        self.foundation.set_dark(self.dark, window, cx);
+        if let Some(foundation) = &mut self.foundation {
+            foundation.set_dark(self.dark, window, cx);
+        }
         cx.notify();
     }
 
@@ -408,15 +416,10 @@ fn bind_keys(cx: &mut App) {
 }
 
 fn main() {
-    let m2 = std::env::args().any(|arg| arg == "--m2-preview");
     #[cfg(feature = "visual-tests")]
-    match std::env::args()
-        .skip(1)
-        .find(|arg| arg != "--m2-preview")
-        .as_deref()
-    {
-        Some("--capture") => return capture::run(false, false),
-        Some("--capture-foundation") => return capture::run(true, m2),
+    match std::env::args().nth(1).as_deref() {
+        Some("--capture") => return capture::run(false),
+        Some("--capture-foundation") => return capture::run(true),
         _ => {}
     }
     let started = Instant::now();
@@ -425,19 +428,13 @@ fn main() {
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--native" => custom_chrome = false,
-            "--m2-preview" => {}
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
             _ => {
-                panic!("Use --native, --m2-preview or --probe=idle|foundation|motion|scroll|resize")
+                panic!("Use --native or --probe=idle|foundation|motion|scroll|resize")
             }
         }
     }
-    let app = gpui_platform::application();
-    let app = if m2 {
-        app.with_assets(foundation::Assets)
-    } else {
-        app
-    };
+    let app = gpui_platform::application().with_assets(foundation::Assets);
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             bind_keys(cx);
@@ -454,13 +451,7 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
-                    cx.new(|cx| {
-                        let mut this = Showcase::new(window, cx, started, custom_chrome, workload);
-                        if m2 {
-                            this.mount_preview(window, cx);
-                        }
-                        this
-                    })
+                    cx.new(|cx| Showcase::new(window, cx, started, custom_chrome, workload))
                 },
             )
             .detach_and_log_err(cx);
