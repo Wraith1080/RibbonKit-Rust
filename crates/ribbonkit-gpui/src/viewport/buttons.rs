@@ -56,21 +56,36 @@ impl Scroll {
 }
 
 impl Ribbon {
-    fn scroller(&self, action: ScrollAction) -> &Scroll {
-        if action.strip() {
+    fn scroller(&self, action: ScrollAction, surface: Option<u64>) -> Option<&Scroll> {
+        if let Some(token) = surface {
+            return self
+                .groups
+                .open
+                .as_ref()
+                .filter(|f| f.epoch == token)
+                .map(|f| &f.scroll);
+        }
+        Some(if action.strip() {
             &self.strip
         } else {
             &self.body
-        }
+        })
     }
 
     pub(crate) fn repeating(&self) -> bool {
-        self.strip.holding() || self.body.holding()
+        self.strip.holding()
+            || self.body.holding()
+            || self
+                .groups
+                .open
+                .as_ref()
+                .is_some_and(|f| f.scroll.holding())
     }
 }
 
 #[derive(Clone)]
 struct Route {
+    surface: Option<u64>,
     owner: WeakEntity<Ribbon>,
     generation: u64,
     action: ScrollAction,
@@ -86,14 +101,17 @@ impl Route {
             if r.suspended || r.generation != generation {
                 return;
             }
-            let scroll = r.scroller(action).clone();
+            let Some(scroll) = r.scroller(action, self.surface).cloned() else {
+                return;
+            };
             if !scroll.0.borrow_mut().advance(action, r.motion_start(cx)) {
                 return;
             }
             r.press = None;
             scroll.stop();
             if hold && scroll.0.borrow().can_repeat(action) {
-                scroll.0.borrow_mut().hold = Some(repeat(action, generation, bounds, window, cx));
+                scroll.0.borrow_mut().hold =
+                    Some(repeat(action, generation, self.surface, bounds, window, cx));
             }
             cx.notify();
         });
@@ -105,13 +123,14 @@ impl Route {
 fn repeat(
     action: ScrollAction,
     generation: u64,
+    surface: Option<u64>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut Context<Ribbon>,
 ) -> Hold {
     let owner = window.window_handle();
     let keys = cx.observe_keystrokes(move |r, _, w, cx| {
-        if owner == w.window_handle() && r.scroller(action).stop() {
+        if owner == w.window_handle() && r.scroller(action, surface).is_some_and(Scroll::stop) {
             cx.notify();
         }
     });
@@ -125,7 +144,10 @@ fn repeat(
                 .timer(Duration::from_millis(delay))
                 .await;
             let again = weak.update_in(cx, |r, w, cx| {
-                let mut state = r.scroller(action).0.borrow_mut();
+                let Some(row) = r.scroller(action, surface) else {
+                    return false;
+                };
+                let mut state = row.0.borrow_mut();
                 if !state
                     .hold
                     .as_ref()
@@ -172,6 +194,8 @@ impl Viewport {
         let action = match (self.strip, left != self.rtl) {
             (true, true) => StripStart,
             (true, false) => StripEnd,
+            (false, true) if self.surface.is_some() => FlyoutStart,
+            (false, false) if self.surface.is_some() => FlyoutEnd,
             (false, true) => BodyStart,
             (false, false) => BodyEnd,
         };
@@ -192,15 +216,25 @@ impl Viewport {
             .hold
             .as_ref()
             .is_some_and(|h| h.action == action);
-        let id = r.options.ids.node(
-            if self.strip {
-                "scroll/strip"
-            } else {
-                "scroll/body"
-            },
-            if action.start() { "start" } else { "end" },
-        );
+        let mut label = r.options.resources.scroll_label(action);
+        let id = if self.surface.is_some() {
+            let f = r.groups.open.as_ref()?;
+            let name = &r.view.nodes[&ribbonkit_core::Target::Group(f.id.clone())].name;
+            label = format!("{name} — {label}").into();
+            let prefix = r.options.ids.node("scroll/flyout", f.id.as_str());
+            format!("{prefix}/{}", if action.start() { "start" } else { "end" }).into()
+        } else {
+            r.options.ids.node(
+                if self.strip {
+                    "scroll/strip"
+                } else {
+                    "scroll/body"
+                },
+                if action.start() { "start" } else { "end" },
+            )
+        };
         let route = Route {
+            surface: self.surface,
             owner: self.owner.clone(),
             generation: r.generation,
             action,
@@ -215,7 +249,7 @@ impl Viewport {
             .id(id.clone())
             .accessibility_id(id.clone())
             .role(Role::Button)
-            .aria_label(r.options.resources.scroll_label(action))
+            .aria_label(label)
             .group(id.clone())
             .size_full()
             .p(px(theme.metrics().scroll_button_margin()))

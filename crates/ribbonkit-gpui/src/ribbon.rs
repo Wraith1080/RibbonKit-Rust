@@ -51,6 +51,7 @@ pub struct Ribbon {
     pub(super) header_anchor: HeaderAnchor,
     pub(super) body: Scroll,
     pub(super) motion: Motion,
+    pub(super) groups: crate::flyout::Groups,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
     pub(super) entry: Option<Target>,
@@ -83,6 +84,7 @@ impl Ribbon {
             header_anchor: HeaderAnchor::default(),
             body: Scroll::default(),
             motion: Motion::default(),
+            groups: Default::default(),
             keyboard_focus: None,
             handles: HashMap::new(),
             entry: None,
@@ -94,6 +96,7 @@ impl Ribbon {
         this.reconcile_focus(None, window, cx);
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
+                this.close_flyout(false, w, cx);
                 this.cancel_press(cx);
                 this.strip.interrupt();
                 this.body.interrupt();
@@ -167,6 +170,8 @@ impl Ribbon {
         cx: &mut Context<Self>,
     ) {
         let previous = self.session.selected_tab().cloned();
+        self.close_flyout(true, window, cx);
+        self.groups.remembered.clear();
         self.session.replace_definition(definition);
         self.cache.prune(&self.session);
         self.refresh(window, cx);
@@ -246,6 +251,9 @@ impl Ribbon {
             return;
         }
         self.suspended = value;
+        if value {
+            self.close_flyout(false, window, cx);
+        }
         if value && let Some(inline) = &mut self.view.inline {
             inline.suspend();
         }
@@ -275,6 +283,9 @@ impl Ribbon {
     }
 
     pub(super) fn invalidate_input(&mut self) {
+        if let Some(f) = &self.groups.open {
+            f.scroll.interrupt();
+        }
         self.strip.interrupt();
         self.body.interrupt();
         self.press = None;
@@ -290,20 +301,26 @@ impl Ribbon {
         if self.view.scale != window.scale_factor() {
             self.cache.clear();
         }
-        let view = Presentation::new(
+        let mut view = Presentation::new(
             &self.session,
             &self.options,
             &self.icons,
             window,
             &mut self.cache,
         );
+        // Preserve the previous fit while refreshing density, scale or labels.
+        // Prepaint will revalidate against the actual allocation.
+        if let Some(old) = &self.view.inline
+            && let Some(new) = &mut view.inline
+        {
+            new.restore(old, &mut view.layout, &mut view.nodes);
+        }
         std::mem::replace(&mut self.view, view)
     }
 
-    pub(super) fn update_scale(&mut self, window: &Window) {
+    pub(super) fn update_scale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.view.scale != window.scale_factor() {
-            self.project(window);
-            self.invalidate_input();
+            self.refresh(window, cx);
         }
     }
 }

@@ -16,6 +16,7 @@ pub(super) struct Node {
     pub name: SharedString,
     label: SharedString,
     pub face: Face,
+    pub opener: Option<Face>,
     alternatives: Vec<Face>,
 }
 
@@ -70,6 +71,12 @@ impl TextCache {
     }
     pub fn prune(&mut self, session: &RibbonSession) {
         self.entries.retain(|(key, role), _| {
+            if let (Target::Group(id), TextRole::Opener) = (key, role) {
+                return session
+                    .definition()
+                    .group(id)
+                    .is_some_and(|g| g.reduction.tiers().contains(&GroupTier::Collapsed));
+            }
             if let (Target::Placement(id), TextRole::Command(size)) = (key, role) {
                 return session.definition().resolve(id).is_some_and(|route| {
                     let PlacementRef::Item(item) = route.placement else {
@@ -118,16 +125,13 @@ impl Presentation {
             .selected_tab()
             .and_then(|id| session.definition().tab(id))
             .is_some_and(|tab| {
-                tab.groups.iter().any(|group| {
-                    matches!(
-                        group.reduction,
-                        GroupReduction::Resize | GroupReduction::ResizeThenCollapse
-                    )
-                })
+                tab.groups
+                    .iter()
+                    .any(|group| group.reduction != GroupReduction::Fixed)
             });
         let (layout, inline) = if adaptive {
             let plan = metrics
-                .measure_classic_inline(session, &mut measurer)
+                .measure_classic(session, &mut measurer)
                 .expect("finite GPUI text extents");
             let (layout, inline) = Inline::new(plan, &mut measurer.nodes);
             (layout, Some(Box::new(inline)))
@@ -145,6 +149,11 @@ impl Presentation {
         let mut order = Vec::new();
         order.extend(layout.headers.iter().map(|h| Target::Tab(h.id.clone())));
         for group in &layout.groups {
+            // Keep group boundaries in the authored order for focus repair
+            // even when the current fit only mounts the opener.
+            if adaptive {
+                order.push(Target::Group(group.id.clone()));
+            }
             for id in group
                 .items
                 .iter()
@@ -228,6 +237,7 @@ impl Measurer<'_> {
                 element,
                 name,
                 label: display.clone(),
+                opener: None,
                 face: Face {
                     size: None,
                     display,
@@ -242,6 +252,20 @@ impl Measurer<'_> {
 }
 
 impl Measure for Measurer<'_> {
+    fn has_group_icon(&mut self, group: &ribbonkit_core::Group) -> bool {
+        let icon = self.icons.group(group).cloned();
+        let present = icon.is_some();
+        let key = Target::Group(group.id.clone());
+        self.nodes
+            .get_mut(&key)
+            .unwrap()
+            .opener
+            .as_mut()
+            .unwrap()
+            .icon = icon;
+        present
+    }
+
     fn has_icon(&mut self, item: &Placement) -> bool {
         self.has_icon_for(item, item.size)
     }
@@ -280,10 +304,21 @@ impl Measure for Measurer<'_> {
     }
 
     fn text_for(&mut self, request: TextRequest<'_>, role: TextRole) -> Size {
-        if !matches!(role, TextRole::Command(_)) {
+        if matches!(role, TextRole::Header | TextRole::Caption) {
             self.insert(request.target, request.label);
         }
-        let node = &mut self.nodes.get_mut(request.target).unwrap().face;
+        let item = self.nodes.get_mut(request.target).unwrap();
+        let node = if role == TextRole::Opener {
+            item.opener.insert(Face {
+                size: None,
+                icon: None,
+                display: item.label.clone(),
+                line_height: 0.,
+                wrapped: false,
+            })
+        } else {
+            &mut item.face
+        };
         let key = (request.target.clone(), role);
         if let Some(stats) = &mut self.cache.stats {
             stats.requests += 1;

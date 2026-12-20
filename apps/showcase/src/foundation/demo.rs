@@ -13,6 +13,7 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 pub(super) enum Setting {
     ReduceMotion,
     Adaptive,
+    InlineOnly,
     Width,
     Inspect,
     Narrow,
@@ -69,6 +70,7 @@ pub(super) struct Demo {
     pub rtl: bool,
     pub narrow: bool,
     pub adaptive: bool,
+    pub inline_only: bool,
     reduce_motion: bool,
     pub width: PreviewWidth,
     pub report: Option<String>,
@@ -88,6 +90,7 @@ impl Default for Demo {
             rtl: false,
             narrow: false,
             adaptive: false,
+            inline_only: false,
             reduce_motion: false,
             width: PreviewWidth::Auto,
             report: None,
@@ -114,6 +117,7 @@ impl Demo {
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
             Setting::Adaptive => self.adaptive,
+            Setting::InlineOnly => self.inline_only,
             Setting::ReduceMotion => self.reduce_motion,
             Setting::Width | Setting::Inspect => false,
             Setting::Narrow => self.narrow,
@@ -174,10 +178,19 @@ impl Demo {
                 self.reduce_motion = next;
                 ribbon.set_reduce_motion(next, cx);
             }
-            Setting::Adaptive => {
-                self.adaptive = next;
+            Setting::Adaptive | Setting::InlineOnly => {
+                if matches!(option, Setting::Adaptive) {
+                    self.adaptive = next;
+                    self.inline_only = false;
+                } else {
+                    self.inline_only = next;
+                }
                 self.width = PreviewWidth::Auto;
-                ribbon.replace_definition(super::mount::editor_definition(next), window, cx);
+                ribbon.replace_definition(
+                    super::mount::editor_definition(self.adaptive, self.inline_only),
+                    window,
+                    cx,
+                );
                 if self
                     .hidden
                     .as_ref()
@@ -185,7 +198,7 @@ impl Demo {
                 {
                     self.hidden = None;
                 }
-                if next {
+                if self.adaptive {
                     update = Some(Update::Enabled(
                         Target::Command("edit.advanced".into()),
                         false,

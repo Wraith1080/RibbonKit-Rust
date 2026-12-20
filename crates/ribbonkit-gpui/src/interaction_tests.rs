@@ -99,6 +99,78 @@ fn independent_mount_motion_survives_a_sibling_tab_switch() {
 }
 
 #[test]
+fn a_flyout_escapes_its_parent_clip_and_intercepts_clicks_above_an_independent_mount() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| {
+        let pair = cx.new(|cx| Host::new(w, cx, 2));
+        let mut def = draft();
+        def.tabs[0].groups[0].reduction = ribbonkit_core::GroupReduction::Collapse;
+        let def = std::sync::Arc::new(def.build().unwrap());
+        for r in pair.read(cx).ribbons.clone() {
+            r.update(cx, |r, cx| r.replace_definition(def.clone(), w, cx));
+        }
+        Split { pair, width: 130. }
+    });
+    let (first, second, clicks) = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let pair = host.read(a).pair.read(a);
+        (
+            pair.ribbons[0].clone(),
+            pair.ribbons[1].clone(),
+            pair.clicks.clone(),
+        )
+    });
+    cx.update(|w, a| {
+        second.update(a, |r, cx| r.select_tab("view".into(), w, cx).unwrap());
+        first.update(a, |r, cx| assert!(r.open_group(&"font".into(), w, cx)));
+        w.draw(a).clear(a);
+    });
+    let hit = cx.update(|_, a| {
+        let f = first.read(a).groups.open.as_ref().unwrap();
+        let popup = f.scroll.anchor(f.content.items[0].target, 0., false);
+        let other = second.read(a);
+        let header = other.view.layout.headers[0].target;
+        let behind = other.strip.anchor(header, 0., false);
+        let overlap = popup.intersect(&behind);
+        assert!(
+            overlap.size.width > px(0.) && overlap.size.height > px(0.),
+            "{popup:?} over {behind:?}"
+        );
+        overlap.center()
+    });
+    cx.simulate_click(hit, Default::default());
+    cx.run_until_parked();
+    assert_eq!(&*clicks.borrow(), &["0/bold"]);
+    cx.update(|w, a| {
+        for (r, checked) in [(&first, true), (&second, false)] {
+            assert_eq!(
+                r.read(a)
+                    .session
+                    .placement_state(&"bold".into())
+                    .unwrap()
+                    .checked,
+                Some(checked)
+            );
+        }
+        assert!(first.read(a).open_group_id().is_some());
+        assert!(second.read(a).open_group_id().is_none());
+        assert_eq!(
+            second.read(a).session.selected_tab().unwrap().as_str(),
+            "view"
+        );
+        second.update(a, |r, cx| r.select_tab("home".into(), w, cx).unwrap());
+        assert!(Ribbon::focus_placement(&second, "paste".into(), w, a));
+    });
+    cx.simulate_keystrokes("escape");
+    expect(cx, &second, "home");
+    cx.update(|w, a| {
+        first.update(a, |r, cx| r.set_suspended(true, w, cx));
+        assert!(first.read(a).open_group_id().is_none());
+        assert!(second.read(a).handles[&target("home")].is_focused(w));
+    });
+}
+
+#[test]
 fn inline_fitting_tracks_flex_siblings_on_the_first_frame_and_retains_focus() {
     use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};
     let mut app = TestAppContext::single();
@@ -131,7 +203,7 @@ fn inline_fitting_tracks_flex_siblings_on_the_first_frame_and_retains_focus() {
     let (wide, narrow, warm) = cx.update(|_, a| {
         let r = first.read(a);
         let widths: Vec<_> = r.inline_widths().unwrap().collect();
-        assert_eq!(widths.len(), 2, "{widths:?}");
+        assert_eq!(widths.len(), 3, "{widths:?}");
         (
             widths[0].ceil(),
             widths[0].ceil() - 1.,

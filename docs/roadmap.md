@@ -6,7 +6,7 @@
 
 **[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**[M3-E](m3.md#m3-e-verification) is ready for owner review.** Try **Ctrl+5 → Adaptive → Narrow**. Reverse a scroll while moving, then compare **Reduce motion**. The [Intel probes](performance.md#m3-e-scroll-motion) exercise both rows and retain the fixed regression samples. [M3-F](m3.md#implementation-sequence) adds collapsed groups and flyouts. Minimization, tab and body motion and the matched Intel review follow.
+**[M3-F](m3.md#m3-f-verification) is ready for owner review.** Try **Ctrl+5 → Adaptive**, click **Width** three times and open Font or Clipboard. Toggle Bold, use Escape and try the Clipboard launcher. [M3-G](m3.md#implementation-sequence) covers minimization and temporary expansion. Tab and body motion and the matched Intel review follow.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -21,7 +21,7 @@ The separate Professional Ribbon Custom Control for WPF checkout was inspected r
 | Area | WPF primary reference | WinForms comparison | Rust disposition |
 | --- | --- | --- | --- |
 | Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | M1 resolves Office 2024 light, dark and accent roles. M2 adds template metrics, keyboard focus and indicator roles for the opaque controls. |
-| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | M3-A follows WPF's panel order with a fixed constructor default. M3-B measures expanded and collapsed presentations, stable row height and full flyout content. M3-C fits inline commands and scrolls any residual overflow. Openers and flyouts wait for M3-F. |
+| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | Rust follows WPF's reduction order with a fixed constructor default. Adaptive groups resize or collapse before residual scrolling. M3-F opens Full contents in a window-local flyout with its own viewport. |
 | Commands | Commands, toggles, splits, launchers, input fields and resizable galleries | Native control and gallery presenters, split state and icon support | Preserve WPF source identity across copies. Check the current binding after click and execute at most once. |
 | Context and navigation | QAT, contextual placement, Backstage and More | QAT editing, contextual insertion, Backstage navigation and overflow | Preserve stable command IDs, contextual order, focus restoration and permission behavior. |
 | Keyboard and access | KeyTips, UIA peers, localized strings and RTL | Native UIA providers, focus navigation and RTL | M1 verified shared toggles and disabled state on Windows. M2 makes IDs, directional navigation, focus repair and UIA part of the reusable controls. Audit each later surface as it arrives. |
@@ -58,7 +58,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 
 [M3-D](m3.md#independent-scrollers) gives the tab strip and ribbon body independent start and end buttons. A direction appears only while more content is reachable. Press and hold, RTL, wheel and horizontal pan use the same logical limits. [M3-E](m3.md#m3-e-implementation) animates discrete steps and redirects repeated input from the displayed position. Direct panning, keyboard and automation reveal remain immediate. Both mounts and applications can opt out of motion.
 
-WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls only the residual extent after the live groups panel has tried its [reduction order](m3.md#pure-fit-contract). [M3-F and M3-G](m3.md#collapsed-groups-and-minimization) add full-size group flyouts and the temporary body of a minimized ribbon. The simplified and QAT overflow menus stay in M5 and M6.
+WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls only the residual extent after the live groups panel has tried its [reduction order](m3.md#pure-fit-contract). [M3-F](m3.md#m3-f-implementation) hosts the group's full commands once and restores focus on dismissal or expansion. M3-G will reuse that behavior inside the temporary body. The simplified and QAT overflow menus stay in M5 and M6.
 
 [M3-H](m3.md#motion-policy) separately reviews the sliding selection marker, incoming tab content and temporary body. Start with WPF's subtle timings of 180, 130 and 180 ms respectively, alongside the 160 ms scroll comparison. Verify interrupted animations, hit testing, focus and accessible bounds on Intel before choosing Rust timings.
 

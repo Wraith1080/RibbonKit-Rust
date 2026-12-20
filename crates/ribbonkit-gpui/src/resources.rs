@@ -10,11 +10,13 @@ pub enum ScrollAction {
     StripEnd,
     BodyStart,
     BodyEnd,
+    FlyoutStart,
+    FlyoutEnd,
 }
 
 impl ScrollAction {
     pub(super) fn start(self) -> bool {
-        matches!(self, Self::StripStart | Self::BodyStart)
+        matches!(self, Self::StripStart | Self::BodyStart | Self::FlyoutStart)
     }
 
     pub(super) fn strip(self) -> bool {
@@ -64,6 +66,8 @@ impl RibbonResources {
                 ScrollAction::StripEnd => "Scroll tabs forward".into(),
                 ScrollAction::BodyStart => "Scroll ribbon backward".into(),
                 ScrollAction::BodyEnd => "Scroll ribbon forward".into(),
+                ScrollAction::FlyoutStart => "Scroll group backward".into(),
+                ScrollAction::FlyoutEnd => "Scroll group forward".into(),
             })
     }
 
@@ -83,7 +87,8 @@ impl RibbonResources {
         self
     }
 
-    /// Use the source command for items, the placement for launchers.
+    /// Use the source command for items, the placement for launchers and
+    /// the group for its caption, collapsed opener and flyout.
     pub fn accessible_name(mut self, target: Target, value: impl Into<SharedString>) -> Self {
         self.names.insert(target, value.into());
         self
@@ -148,6 +153,10 @@ impl RibbonResources {
 pub(super) struct Icons(HashMap<String, SharedString>);
 
 impl Icons {
+    pub fn group(&self, group: &ribbonkit_core::Group) -> Option<&SharedString> {
+        self.0.get(group.collapsed_icon.as_ref()?)
+    }
+
     pub fn resolve(&self, item: &Placement, size: ControlSize) -> Option<&SharedString> {
         item.icon_for(size)
             .and_then(|key| self.0.get(key))

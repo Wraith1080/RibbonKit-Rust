@@ -36,6 +36,7 @@ impl Armed {
 }
 
 struct Route {
+    surface: Option<u64>,
     ribbon: WeakEntity<Ribbon>,
     generation: u64,
     target: Target,
@@ -43,7 +44,10 @@ struct Route {
 
 impl Route {
     fn live(&self, r: &Ribbon) -> bool {
-        !r.suspended && self.generation == r.generation && r.handles.contains_key(&self.target)
+        !r.suspended
+            && self.generation == r.generation
+            && r.handles.contains_key(&self.target)
+            && r.surface(&self.target).map(|f| f.epoch) == self.surface
     }
 
     fn request_focus(&self, window: &mut Window, cx: &mut App) {
@@ -53,11 +57,17 @@ impl Route {
             }
             // SetFocus can repeat after a manual pan. GPUI short-circuits
             // focus on an already focused handle, so request reveal explicitly.
+            if let Some(f) = &r.groups.open
+                && !f.contains(&self.target)
+                && self.target != Target::Group(f.id.clone())
+            {
+                r.close_flyout(false, window, cx);
+            }
             if matches!(self.target, Target::Tab(_)) {
                 r.header_anchor = Default::default();
                 r.strip.request_reveal();
             } else {
-                r.body.request_reveal();
+                r.viewport_for(&self.target).request_reveal();
             }
             let handle = &r.handles[&self.target];
             if handle.is_focused(window) {
@@ -70,11 +80,7 @@ impl Route {
 
     fn arm(&self, r: &mut Ribbon, button: Press, window: &mut Window, cx: &mut Context<Ribbon>) {
         // Freeze the row at the hit-tested position for the duration of the press.
-        if matches!(self.target, Target::Tab(_)) {
-            r.strip.interrupt();
-        } else {
-            r.body.interrupt();
-        }
+        r.viewport_for(&self.target).interrupt();
         let handle = &r.handles[&self.target];
         let owner = window.window_handle();
         r.press = Some(Rc::new(Armed {
@@ -131,6 +137,7 @@ impl Route {
 
     fn new(ribbon: &gpui::Entity<Ribbon>, target: Target, cx: &App) -> Self {
         Self {
+            surface: ribbon.read(cx).surface(&target).map(|f| f.epoch),
             generation: ribbon.read(cx).generation,
             ribbon: ribbon.downgrade(),
             target,
@@ -155,6 +162,14 @@ impl Route {
             }
             let released = r.cancel_press(cx);
             match &self.target {
+                Target::Group(id) => {
+                    if r.open_group_id() == Some(id) {
+                        r.close_group(window, cx);
+                    } else {
+                        r.open_group(id, window, cx);
+                    }
+                    None
+                }
                 Target::Tab(id) => {
                     let _ = r.select_tab(id.clone(), window, cx);
                     None
@@ -170,7 +185,15 @@ impl Route {
             }
         });
         if let Ok(Some((activation, sink))) = delivery {
+            let dismiss = activation.is_launcher || activation.checked.is_none();
             sink(activation, window, cx);
+            if dismiss && let Some(epoch) = self.surface {
+                let _ = self.ribbon.update(cx, |r, cx| {
+                    if r.groups.open.as_ref().is_some_and(|f| f.epoch == epoch) {
+                        r.close_group(window, cx);
+                    }
+                });
+            }
             true
         } else {
             false
@@ -190,7 +213,8 @@ impl Ribbon {
     }
 
     /// Focus and reveal an eligible placement on the selected tab.
-    /// Returns false for an inactive mount or unavailable placement.
+    /// Returns false for an inactive mount or unavailable placement, including
+    /// a child of a closed collapsed group.
     pub fn focus_placement(
         ribbon: &gpui::Entity<Self>,
         id: PlacementId,
@@ -214,6 +238,8 @@ impl Ribbon {
 
     /// Deliver a direct activation through the same route as an accessible click.
     /// Returns whether the host received a click, including event-only launchers.
+    /// A placement in a closed collapsed group is unavailable. Address the
+    /// command directly in the host for an application-level shortcut.
     /// Call outside the host and ribbon updates so the sink can update either.
     pub fn activate_placement(
         ribbon: &gpui::Entity<Self>,
@@ -228,7 +254,10 @@ impl Ribbon {
     /// (for example a native capture-loss notification) can forward it here.
     /// Returns whether a press was pending.
     pub fn cancel_press(&mut self, cx: &mut Context<Self>) -> bool {
-        let armed = self.press.take().is_some() | self.strip.stop() | self.body.stop();
+        let armed = self.press.take().is_some()
+            | self.strip.stop()
+            | self.body.stop()
+            | self.groups.open.as_ref().is_some_and(|f| f.scroll.stop());
         if armed {
             cx.notify();
         }
@@ -243,6 +272,7 @@ impl Ribbon {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let route = Rc::new(Route {
+            surface: self.surface(&target).map(|f| f.epoch),
             ribbon: cx.weak_entity(),
             generation: self.generation,
             target,
@@ -252,6 +282,38 @@ impl Ribbon {
         let click = route.clone();
         let focus = route.clone();
         let reveal = route.clone();
+        let element = if let Target::Group(id) = &route.target {
+            let expand = route.clone();
+            let collapse = route.clone();
+            let epoch = self
+                .groups
+                .open
+                .as_ref()
+                .filter(|f| &f.id == id)
+                .map(|f| f.epoch);
+            element
+                .on_a11y_action(Action::Expand, move |_, w, a| {
+                    let _ = expand.ribbon.update(a, |r, cx| {
+                        if expand.live(r)
+                            && let Target::Group(id) = &expand.target
+                        {
+                            r.open_group(id, w, cx);
+                        }
+                    });
+                })
+                .on_a11y_action(Action::Collapse, move |_, w, a| {
+                    let _ = collapse.ribbon.update(a, |r, cx| {
+                        if collapse.live(r)
+                            && epoch.is_some()
+                            && r.groups.open.as_ref().map(|f| f.epoch) == epoch
+                        {
+                            r.close_group(w, cx);
+                        }
+                    });
+                })
+        } else {
+            element
+        };
         element
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -288,11 +350,7 @@ impl Ribbon {
             .on_a11y_action(Action::ScrollIntoView, move |_, _, cx| {
                 let _ = reveal.ribbon.update(cx, |r, cx| {
                     if reveal.live(r) {
-                        let row = if matches!(reveal.target, Target::Tab(_)) {
-                            &r.strip
-                        } else {
-                            &r.body
-                        };
+                        let row = r.viewport_for(&reveal.target);
                         if row.stop() | row.reveal_item(rect) {
                             r.press = None;
                             cx.notify();
@@ -323,6 +381,10 @@ pub(super) fn watch_pointer(ribbon: WeakEntity<Ribbon>, window: &mut Window) {
                     let r = entity.read(cx);
                     r.body.outside_held_button(event.position)
                         || r.strip.outside_held_button(event.position)
+                        || r.groups
+                            .open
+                            .as_ref()
+                            .is_some_and(|f| f.scroll.outside_held_button(event.position))
                 }))
         {
             cancel_if_armed(&motion, cx, true);
@@ -407,6 +469,7 @@ mod tests {
             let item = &r.view.layout.groups[0].items[0];
             (
                 Route {
+                    surface: None,
                     ribbon: ribbon.downgrade(),
                     generation: r.generation,
                     target: Target::Placement(item.id.clone()),

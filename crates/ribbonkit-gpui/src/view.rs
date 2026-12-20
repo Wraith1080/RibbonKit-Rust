@@ -15,6 +15,25 @@ pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
+fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, Rect)> {
+    let key @ Target::Placement(id) = focused? else {
+        return None;
+    };
+    let rect = group
+        .items
+        .iter()
+        .find(|b| &b.id == id)
+        .map(|b| b.target)
+        .or_else(|| {
+            group
+                .launcher
+                .as_ref()
+                .filter(|l| &l.id == id)
+                .map(|l| l.target)
+        })?;
+    Some((key.clone(), rect))
+}
+
 // Follow authored traversal order even when anchoring children to the right.
 // Only the outer viewport width is determined by the parent during layout.
 impl Ribbon {
@@ -32,7 +51,16 @@ impl Ribbon {
     }
 
     fn label(&self, node: &Node, rect: Rect, parent: Rect, font: Font) -> Div {
-        let node = &node.face;
+        self.face_label(&node.face, rect, parent, font)
+    }
+
+    fn face_label(
+        &self,
+        node: &crate::presentation::Face,
+        rect: Rect,
+        parent: Rect,
+        font: Font,
+    ) -> Div {
         self.place(rect, parent)
             .flex()
             .flex_col()
@@ -50,22 +78,34 @@ impl Ribbon {
         let node = &self.view.nodes[target];
         let role = match target {
             Target::Tab(_) => Role::Tab,
-            Target::Placement(_) => Role::Button,
-            _ => unreachable!("only headers and placements accept input"),
+            Target::Placement(_) | Target::Group(_) => Role::Button,
+            _ => unreachable!("only headers, openers and placements accept input"),
         };
         let handle = self.handles.get(target);
         let theme = &self.options.theme;
         let colors = theme.colors();
         let enabled = handle.is_some();
+        let (element, public) = if let Target::Group(id) = target {
+            let name = self.options.ids.node("group-opener", id.as_str());
+            (name.clone(), name)
+        } else {
+            (node.element.clone(), node.id.clone())
+        };
         let mut button = self
             .place(bounds, parent)
-            .id(node.element.clone())
-            .accessibility_id(node.id.clone())
+            .id(element)
+            .accessibility_id(public)
             .role(role)
             .aria_label(node.name.clone())
             .opacity(theme.control_opacity(enabled))
             .text_color(ink(colors.primary_text));
         match target {
+            Target::Group(id) => {
+                let open = self.open_group_id() == Some(id);
+                button = button
+                    .aria_toggled(if open { Toggled::True } else { Toggled::False })
+                    .aria_expanded(open);
+            }
             Target::Tab(id) => {
                 let selected = Some(id) == self.session.selected_tab();
                 button = button
@@ -96,11 +136,7 @@ impl Ribbon {
             // Control clears advertised actions on disabled nodes.
             button = button.on_a11y_action(gpui::accesskit::Action::Click, |_, _, _| {});
         }
-        Control::new(button, enabled).clipped(if role == Role::Tab {
-            &self.strip
-        } else {
-            &self.body
-        })
+        Control::new(button, enabled).clipped(self.viewport_for(target))
     }
 
     // An overlay follows the visible chrome, never changing layout or hit bounds.
@@ -186,11 +222,12 @@ impl Ribbon {
             }
             _ => false,
         };
-        let pressed = self.keyboard_focus.as_ref() == Some(key)
-            && self
-                .press
-                .as_ref()
-                .is_some_and(|a| &a.target == key && a.button != crate::input::Press::Mouse);
+        let pressed = matches!(key, Target::Group(id) if self.open_group_id() == Some(id))
+            || self.keyboard_focus.as_ref() == Some(key)
+                && self
+                    .press
+                    .as_ref()
+                    .is_some_and(|a| &a.target == key && a.button != crate::input::Press::Mouse);
         ButtonState {
             checked,
             pressed,
@@ -281,17 +318,16 @@ impl Ribbon {
         )
     }
 
-    fn group(&self, group: &GroupBox, panel: Rect, enabled: bool, cx: &Context<Self>) -> Control {
-        let key = Target::Group(group.id.clone());
-        let node = &self.view.nodes[&key];
+    fn contents<E: ParentElement + FluentBuilder>(
+        &self,
+        container: E,
+        group: &GroupBox,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> E {
+        let node = &self.view.nodes[&Target::Group(group.id.clone())];
         let theme = &self.options.theme;
-        let enabled = enabled && self.session.state(&key).unwrap().enabled;
-        let button = self
-            .place(group.bounds, panel)
-            .id(node.id.clone())
-            .accessibility_id(node.id.clone())
-            .role(Role::Group)
-            .aria_label(node.name.clone())
+        container
             .children(
                 group
                     .items
@@ -310,8 +346,133 @@ impl Ribbon {
             )
             .when_some(group.launcher.as_ref(), |g, l| {
                 g.child(self.launcher(l, group.bounds, cx))
-            });
+            })
+    }
+
+    fn collapsed_button(
+        &self,
+        group: &GroupBox,
+        b: &ribbonkit_themes::layout::OpenerBox,
+        cx: &Context<Self>,
+    ) -> Control {
+        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+        let key = Target::Group(group.id.clone());
+        let node = self.view.nodes[&key].opener.as_ref().unwrap();
+        let theme = &self.options.theme;
+        let m = theme.metrics();
+        let colors = theme.classic_colors();
+        let mut leaf = self.leaf(&key, b.target, group.bounds, cx);
+        let arrow = b.chevron;
+        let ink_box = Rect::new(
+            arrow.start - 1.,
+            arrow.top - 1.,
+            arrow.width + 2.,
+            arrow.height + 2.,
+        );
+        leaf.button = leaf
+            .button
+            .text_color(ink(colors.opener_text))
+            .child(self.chrome(&key, b.chrome, b.target, m.control_radius))
+            .when_some(b.icon.zip(node.icon.as_ref()), |d, (rect, path)| {
+                d.child(
+                    self.place(rect, b.target).child(
+                        svg()
+                            .path(path.clone())
+                            .size_full()
+                            .text_color(ink(colors.opener_text)),
+                    ),
+                )
+            })
+            .child(self.face_label(node, b.label, b.target, m.font))
+            .child(
+                self.place(ink_box, b.target)
+                    .child(svg().data(DOWN).size_full().text_color(ink(colors.chevron))),
+            );
+        self.outline(leaf, &key, b.chrome, b.target, m.control_radius)
+    }
+
+    fn group(&self, group: &GroupBox, panel: Rect, enabled: bool, cx: &Context<Self>) -> Control {
+        let key = Target::Group(group.id.clone());
+        let node = &self.view.nodes[&key];
+        let enabled = enabled && self.session.state(&key).unwrap().enabled;
+        let button = self
+            .place(group.bounds, panel)
+            .id(node.id.clone())
+            .accessibility_id(node.id.clone())
+            .role(Role::Group)
+            .aria_label(node.name.clone());
+        let button = if let Some(b) = self.opener(&group.id) {
+            button.child(self.collapsed_button(group, b, cx))
+        } else {
+            self.contents(button, group, enabled, cx)
+        };
         Control::new(button, enabled).clipped(&self.body)
+    }
+
+    pub(super) fn flyout_panel(&self, focused: Option<&Target>, cx: &Context<Self>) -> Control {
+        let f = self.groups.open.as_ref().unwrap();
+        let group = &f.content;
+        let key = Target::Group(f.id.clone());
+        let name = &self.view.nodes[&key].name;
+        let public = self.options.ids.node("flyout", f.id.as_str());
+        let colors = self.options.theme.classic_colors();
+        let m = self.options.theme.metrics().flyout;
+        let shadow = m.shadow;
+        let epoch = f.epoch;
+        let anchor = f.anchor;
+        let reveal = focused_rect(group, focused);
+        let content = f.scroll.viewport(
+            self.contents(div(), group, true, cx),
+            group.bounds,
+            group.bounds,
+            reveal,
+            self,
+            cx,
+        );
+        let panel = div()
+            .id(format!("{public}/{epoch}"))
+            .accessibility_id(public)
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .relative()
+            .size_full()
+            .occlude()
+            .bg(ink(colors.flyout))
+            .rounded(px(m.radius))
+            .shadow(vec![BoxShadow {
+                color: gpui::black().opacity(shadow.opacity),
+                offset: gpui::point(px(0.), px(shadow.offset_y)),
+                blur_radius: px(shadow.blur_radius / 3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(m.radius))
+                    .border(px(m.border))
+                    .border_color(ink(colors.flyout_border)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(m.padding.start + m.border))
+                    .right(px(m.padding.end + m.border))
+                    .top(px(m.padding.top + m.border))
+                    .bottom(px(m.padding.bottom + m.border))
+                    .child(content),
+            )
+            .on_mouse_down_out(cx.listener(move |r, event: &gpui::MouseDownEvent, w, cx| {
+                if !anchor.contains(&event.position)
+                    && r.groups.open.as_ref().is_some_and(|f| f.epoch == epoch)
+                {
+                    r.close_flyout(false, w, cx);
+                }
+            }));
+        let mut result = Control::new(panel, true);
+        result.language = self.options.resources.language();
+        result
     }
 
     // Paint underneath both viewports. The shadow can cross the seam at
@@ -374,22 +535,14 @@ impl Ribbon {
         let mut content = div();
         let mut reveal = None;
         for group in &layout.groups {
-            if let Some(key @ Target::Placement(id)) = focused {
-                let rect = group
-                    .items
-                    .iter()
-                    .find(|b| &b.id == id)
-                    .map(|b| b.target)
-                    .or_else(|| {
-                        group
-                            .launcher
-                            .as_ref()
-                            .filter(|l| &l.id == id)
-                            .map(|l| l.target)
-                    });
-                if let Some(rect) = rect {
-                    reveal = Some((key.clone(), rect));
+            if let Some(opener) = self.opener(&group.id) {
+                let key = Target::Group(group.id.clone());
+                if focused == Some(&key) || self.open_group_id() == Some(&group.id) {
+                    reveal = Some((key, opener.target));
                 }
+            }
+            if let Some(item) = focused_rect(group, focused) {
+                reveal = Some(item);
             }
             content = content
                 .child(self.group(group, frame.row, enabled, cx))
@@ -410,17 +563,13 @@ impl Ribbon {
 
 impl Render for Ribbon {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_scale(window);
+        self.update_scale(window, cx);
         self.prepare_motion(cx);
         if let Some(stats) = &mut self.cache.stats {
             stats.renders += 1;
             stats.last_render = Some(std::time::Instant::now());
         }
-        let focused = self
-            .handles
-            .iter()
-            .find(|(_, h)| h.is_focused(window))
-            .map(|(key, _)| key.clone());
+        let focused = self.focused_target(window);
         self.keyboard_focus = if window.last_input_was_keyboard() {
             focused.clone()
         } else {

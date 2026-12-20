@@ -5,6 +5,7 @@ param(
     [ValidateSet('debug','release')][string]$Profile = 'debug',
     [string]$ExpectedAdapter,
     [switch]$Native,
+    [switch]$Flyouts,
     [switch]$Accessibility
 )
 
@@ -59,7 +60,7 @@ function Find-FoundationNode([string]$Id) {
         $value = "rk/foundation/tab/$Id"
     } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
         $value = "rk/foundation/placement/$Id"
-    } elseif ($Id -in 'strip', 'root' -or $Id -like 'scroll/*') {
+    } elseif ($Id -in 'strip', 'root' -or $Id -match '^(scroll|group-opener|flyout)/') {
         $value = "rk/foundation/$Id"
     } elseif ($Id -like 'group.*') {
         $value = "rk/foundation/group/$Id"
@@ -356,6 +357,7 @@ function Assert-RibbonScrollers {
 function Assert-InlineRibbon {
     # The fixed sequence ends in Indonesian, Compact LTR, with Home selected.
     Invoke-FoundationControl adaptive
+    Invoke-FoundationControl inline-only
     Assert-RibbonSelection tab.home
     Assert-FoundationState 14 bold.primary $true
     if ((Find-FoundationNode editing.advanced).Current.IsEnabled -or
@@ -425,6 +427,114 @@ function Assert-InlineRibbon {
     Assert-FoundationState 18 clipboard.copy $true
     Assert-RibbonSelection tab.home
     Write-Output 'Inline widths, provider identity, pointer, keyboard, RTL reveal and fixed restoration verified'
+}
+
+function Assert-GroupSurface([string]$Group, [string]$Child, [bool]$Open, [switch]$Rtl) {
+    $id = "group.$Group"
+    $childId = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, "rk/foundation/placement/$Child")
+    $groupId = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, "rk/foundation/flyout/$id")
+    $scope = [Windows.Automation.TreeScope]::Descendants
+    Wait-FoundationState "$Group open=$Open RTL=$Rtl, one owner per occurrence" {
+        $button = Find-FoundationNode "group-opener/$id"
+        $toggle = $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        $expand = $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if (($toggle.Current.ToggleState.ToString() -eq 'On') -ne $Open -or
+            ($expand.Current.ExpandCollapseState.ToString() -eq 'Expanded') -ne $Open -or
+            !$button.Current.Name -or $button.Current.Name -ne (Find-FoundationNode $id).Current.Name -or
+            $window.FindAll($scope, $childId).Count -ne [int]$Open -or
+            $window.FindAll($scope, $groupId).Count -ne [int]$Open) {
+            throw "$($button.Current.Name) toggle=$($toggle.Current.ToggleState) expansion=$($expand.Current.ExpandCollapseState) panels=$($window.FindAll($scope, $groupId).Count) children=$($window.FindAll($scope, $childId).Count) foreground=$([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd)"
+        }
+        if (!$Open) { return $true }
+        $panel = Find-FoundationNode "flyout/$id"
+        $anchor = $button.Current.BoundingRectangle
+        $bounds = $panel.Current.BoundingRectangle
+        $delta = if ($Rtl) { $bounds.Right - $anchor.Right } else { $bounds.Left - $anchor.Left }
+        $childBounds = (Find-FoundationNode $Child).Current.BoundingRectangle
+        if ([Math]::Abs($delta) -gt 1 -or [Math]::Abs($bounds.Top - $anchor.Bottom) -gt 1 -or !$bounds.Contains($childBounds)) {
+            throw "Anchor $anchor, panel $bounds, item $childBounds"
+        }
+        $panel.Current.Name -eq $button.Current.Name -and $panel.FindAll($scope, $childId).Count -eq 1 -and
+            $button.Current.IsEnabled
+    }
+}
+
+function Assert-Flyouts([int]$Base, [bool]$Checked) {
+    Invoke-FoundationControl adaptive
+    foreach ($step in 1..3) { Invoke-FoundationControl width }
+    Assert-GroupSurface font bold.primary $false
+    Assert-GroupSurface clipboard clipboard.copy $false
+    $font = 'group-opener/group.font'
+    $clipboard = 'group-opener/group.clipboard'
+    Send-FoundationClick $font
+    Assert-GroupSurface font bold.primary $true
+    Send-FoundationClick bold.primary
+    Assert-FoundationState ($Base+1) bold.primary (!$Checked)
+    Invoke-FoundationControl bold.primary
+    Assert-FoundationState ($Base+2) bold.primary $Checked
+    Assert-GroupSurface font bold.primary $true
+    Send-ShowcaseKey 27
+    Assert-GroupSurface font bold.primary $false
+    Send-ShowcaseKey 38 # Escape returned to opener, Up enters at the launcher
+    Assert-GroupSurface font font.launcher $true
+    Send-FoundationClick $font
+    Assert-GroupSurface font bold.primary $false
+    $button = Find-FoundationNode $clipboard
+    $expand = $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    Assert-GroupSurface clipboard clipboard.copy $true
+    $expand.Collapse()
+    Assert-GroupSurface clipboard clipboard.copy $false
+    $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Assert-GroupSurface clipboard clipboard.launcher $true
+    $stale = (Find-FoundationNode clipboard.copy).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    Invoke-FoundationControl clipboard.launcher
+    $extraClicks++
+    Assert-GroupSurface clipboard clipboard.launcher $false
+    try { $stale.Invoke() } catch { Write-Output 'Retired Copy provider rejected' }
+    Wait-FoundationState 'event-only launcher and no stale activation' {
+        (Find-FoundationNode result).Current.Name -eq "$($Base+2) executions, last activation clipboard.launcher, checked $Checked, clicks $($Base+2+$extraClicks)"
+    }
+    (Find-FoundationNode $clipboard).SetFocus()
+    Start-Sleep -Milliseconds 150
+    Send-ShowcaseKey 32 # Space opens the focused opener
+    Assert-GroupSurface clipboard clipboard.copy $true
+    try { $stale.Invoke() } catch { Write-Output 'Previous opening provider rejected after reopening' }
+    (Find-FoundationNode clipboard.copy).GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+    Assert-GroupSurface clipboard clipboard.copy $true
+    Send-FoundationClick clipboard.copy
+    Assert-GroupSurface clipboard clipboard.copy $false
+    Send-FoundationClick $clipboard
+    Assert-GroupSurface clipboard clipboard.copy $true
+    Send-FoundationClick direction
+    Assert-GroupSurface clipboard clipboard.copy $false
+    if ((Find-FoundationNode $font).Current.BoundingRectangle.Left -lt (Find-FoundationNode $clipboard).Current.BoundingRectangle.Left) {
+        throw 'First outside click did not switch to RTL'
+    }
+    Send-FoundationClick $clipboard
+    Assert-GroupSurface clipboard clipboard.copy $true -Rtl
+    Write-Output 'RTL opener and panel bounds verified'
+    # Host settings use GPUI's pointer fallback for UIA Click. This is an
+    # outside press too. Reopen on the newly measured Touch target.
+    Send-FoundationClick density
+    Assert-GroupSurface clipboard clipboard.copy $false
+    Send-FoundationClick $clipboard
+    Assert-GroupSurface clipboard clipboard.copy $true -Rtl
+    if ((Find-FoundationNode clipboard.paint).Current.BoundingRectangle.Left -le (Find-FoundationNode clipboard.copy).Current.BoundingRectangle.Left) {
+        throw 'Touch flyout did not mirror the command columns'
+    }
+    Send-ShowcaseKey 27
+    Assert-GroupSurface clipboard clipboard.copy $false
+    Invoke-FoundationControl lock-clipboard
+    if ((Find-FoundationNode $clipboard).Current.IsEnabled) { throw 'Disabled group still enabled' }
+    Invoke-FoundationControl lock-clipboard
+    Invoke-FoundationControl density
+    Invoke-FoundationControl direction
+    Invoke-FoundationControl adaptive
+    Assert-FoundationState ($Base+3) clipboard.copy $Checked
+    Write-Output 'Collapsed groups, focus return, Toggle, ExpandCollapse, outside press and four clicks verified'
 }
 
 function Test-FoundationInput {
@@ -522,9 +632,11 @@ function Test-FoundationInput {
     Assert-RibbonSelection tab.home
     Write-Output 'Page switch retained the ribbon session and activation log'
     Assert-InlineRibbon
+    Assert-Flyouts 18 $true
 }
 
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
+Write-Output "$Profile SHA-256 $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 $info = [Diagnostics.ProcessStartInfo]::new($exe)
 if ($Native) { $info.Arguments = '--native' }
 $info.UseShellExecute = $false
@@ -554,6 +666,12 @@ try {
     }
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    elseif ($Flyouts) {
+        Invoke-FoundationControl Foundations
+        $extraClicks = 0
+        $boldName = 'Bold'
+        Assert-Flyouts 0 $false
+    }
     else { Test-FoundationInput }
 
     [void]$app.CloseMainWindow()

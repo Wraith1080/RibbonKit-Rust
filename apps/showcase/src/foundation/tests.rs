@@ -71,7 +71,8 @@ fn adaptive_preview_reuses_the_mount_and_restores_the_fixed_definition() {
         assert!(
             fit.groups
                 .iter()
-                .all(|(_, tier)| *tier != ribbonkit_core::GroupTier::Collapsed)
+                .any(|(_, tier)| *tier == ribbonkit_core::GroupTier::Collapsed),
+            "{fit:?}"
         );
         ribbon.update(a, |r, cx| r.select_tab("tab.help".into(), w, cx).unwrap());
     });

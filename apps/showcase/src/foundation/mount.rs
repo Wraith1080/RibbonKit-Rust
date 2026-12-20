@@ -40,7 +40,7 @@ impl AssetSource for Assets {
     }
 }
 
-pub(super) fn editor_definition(adaptive: bool) -> RibbonDefinition {
+pub(super) fn editor_definition(adaptive: bool, inline_only: bool) -> RibbonDefinition {
     let mut draft = editor::editor();
     let home = &mut draft.tabs[0];
     home.groups[0].launcher.as_mut().unwrap().visible = true;
@@ -90,6 +90,15 @@ pub(super) fn editor_definition(adaptive: bool) -> RibbonDefinition {
         favorites.layout = GroupLayout::Columns;
         favorites.reduction = GroupReduction::Resize;
         clipboard.reduction = GroupReduction::ResizeThenCollapse;
+        if inline_only {
+            // Reproduce the M3-C to M3-E inline and scroll fixtures.
+            font.reduction = GroupReduction::Fixed;
+            clipboard.reduction = GroupReduction::Resize;
+        } else {
+            let mut launcher = Launcher::new("clipboard.launcher", "Clipboard options");
+            launcher.visible = true;
+            clipboard.launcher = Some(launcher);
+        }
         clipboard.reduction_priority = Some(10);
         clipboard.collapsed_icon = Some("paste.svg".into());
         for item in favorites.items.iter_mut().chain(&mut clipboard.items) {
@@ -193,7 +202,7 @@ impl Showcase {
         let host = cx.weak_entity();
         let ribbon = cx.new(|cx| {
             Ribbon::new(
-                RibbonSession::new(editor_definition(false)),
+                RibbonSession::new(editor_definition(false, false)),
                 options,
                 window,
                 cx,
@@ -227,6 +236,7 @@ impl Showcase {
         if self.workload == Some(crate::Workload::RibbonScroll) {
             let f = self.foundation_mut();
             f.toggle(Setting::Adaptive, window, cx);
+            f.toggle(Setting::InlineOnly, window, cx);
             f.toggle(Setting::Narrow, window, cx);
         }
     }
@@ -282,6 +292,13 @@ impl Foundation {
         for (option, expected) in [
             (
                 Setting::Adaptive,
+                scene.contains("-inline-")
+                    || scene.contains("-scroll-")
+                    || scene.contains("-collapsed-")
+                    || scene.contains("-flyout-"),
+            ),
+            (
+                Setting::InlineOnly,
                 scene.contains("-inline-") || scene.contains("-scroll-"),
             ),
             (Setting::Narrow, scene.contains("-scroll-")),

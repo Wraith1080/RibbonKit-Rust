@@ -65,6 +65,9 @@ struct State {
     bounds: Bounds<Pixels>,
     parent_clip: Bounds<Pixels>,
     offset: f32,
+    vertical: f32,
+    height: f32,
+    vertical_limit: f32,
     glide: Option<motion::Glide>,
     axis: Axis,
     origin: f32,
@@ -76,6 +79,27 @@ struct State {
 }
 
 impl State {
+    fn reveal_vertical(&mut self, rect: Rect) {
+        let height = f32::from(self.bounds.size.height);
+        let end = rect.top + rect.height.min(height);
+        self.vertical = self
+            .vertical
+            .max(end - height)
+            .min(rect.top)
+            .clamp(0., self.vertical_limit);
+    }
+
+    fn vertical_pan(&mut self, delta: f32) -> bool {
+        if !delta.is_finite() {
+            return false;
+        }
+        let next = (self.vertical + delta).clamp(0., self.vertical_limit);
+        self.glide = None;
+        let changed = next != self.vertical;
+        self.vertical = next;
+        changed
+    }
+
     fn arrange(&mut self, width: f32, extent: f32, button: f32, reveal: Option<(Target, Rect)>) {
         let axis = Axis::new(width, extent, button);
         let changed = self.axis != axis || self.extent != extent;
@@ -87,6 +111,7 @@ impl State {
             self.hold = None;
             self.glide = None;
             if let Some((_, rect)) = &reveal {
+                self.reveal_vertical(*rect);
                 self.offset = axis.reveal(self.offset, rect.start, rect.width);
             }
         }
@@ -108,6 +133,25 @@ impl State {
 }
 
 impl Scroll {
+    pub fn anchor(&self, rect: Rect, row_top: f32, rtl: bool) -> Bounds<Pixels> {
+        let s = self.0.borrow();
+        let start = px(rect.start - s.origin - s.offset);
+        let x = if rtl {
+            s.bounds.right() - start - px(rect.width)
+        } else {
+            s.bounds.left() + start
+        };
+        let target = Bounds::new(
+            point(x, s.bounds.top() + px(rect.top - row_top - s.vertical)),
+            gpui::size(px(rect.width), px(rect.height)),
+        );
+        let (a, b) = s.axis.insets(s.offset);
+        let mut visible = s.bounds;
+        visible.origin.x += px(if rtl { b } else { a });
+        visible.size.width -= px(a + b);
+        target.intersect(&visible).intersect(&s.parent_clip)
+    }
+
     pub fn width(&self) -> f32 {
         self.0.borrow().axis.width
     }
@@ -129,10 +173,12 @@ impl Scroll {
 
     pub fn reveal_item(&self, rect: Rect) -> bool {
         let mut state = self.0.borrow_mut();
+        let y = state.vertical;
+        state.reveal_vertical(rect);
         let next = state
             .axis
             .reveal(state.offset, rect.start - state.origin, rect.width);
-        let changed = state.glide.take().is_some() || next != state.offset;
+        let changed = state.glide.take().is_some() || next != state.offset || y != state.vertical;
         state.offset = next;
         changed
     }
@@ -178,6 +224,23 @@ impl Scroll {
         let end = (parent.width - start - frame.width).max(0.);
         let scroll = self.clone();
         let strip = Rc::ptr_eq(&self.0, &ribbon.strip.0);
+        let flyout = ribbon
+            .groups
+            .open
+            .as_ref()
+            .filter(|f| Rc::ptr_eq(&self.0, &f.scroll.0));
+        let surface = flyout.map(|f| f.epoch);
+        // A natural-size panel fits by construction. At fractional DPI
+        // independently rounded padding edges can make its inner GPUI
+        // box a pixel smaller. Only enable pan on client-constrained axes.
+        let (pan_x, pan_y) = flyout.map_or((true, false), |f| {
+            let natural =
+                crate::flyout::geometry::natural_size(frame, ribbon.options.theme.metrics().flyout);
+            (
+                f.bounds.size.width < natural.width,
+                f.bounds.size.height < natural.height,
+            )
+        });
         let generation = ribbon.generation;
         div()
             .absolute()
@@ -185,11 +248,15 @@ impl Scroll {
             .right(px(if rtl { start } else { end }))
             .top(px(frame.top - parent.top))
             .h(px(frame.height))
+            .when(surface.is_some(), |d| d.h_full())
             .overflow_hidden()
             .on_scroll(
                 cx.listener(move |r, event: &gpui::ScrollEvent, window, cx| {
                     if r.suspended
                         || generation != r.generation
+                        || surface.is_some_and(|token| {
+                            r.groups.open.as_ref().is_none_or(|f| f.epoch != token)
+                        })
                         || event.modifiers.control
                         || event.modifiers.platform
                     {
@@ -205,13 +272,20 @@ impl Scroll {
                         -delta.x
                     };
                     let stopped = scroll.stop();
-                    let moved = match event.delta {
-                        gpui::ScrollDelta::Lines(_) => scroll
-                            .0
-                            .borrow_mut()
-                            .step_by(distance.into(), r.motion_start(cx)),
-                        gpui::ScrollDelta::Pixels(_) => {
-                            scroll.0.borrow_mut().scroll(distance.into())
+                    let vertical = surface.is_some()
+                        && delta.x == px(0.)
+                        && scroll.0.borrow().vertical_limit > 0.;
+                    let moved = if vertical {
+                        scroll.0.borrow_mut().vertical_pan(distance.into())
+                    } else {
+                        match event.delta {
+                            gpui::ScrollDelta::Lines(_) => scroll
+                                .0
+                                .borrow_mut()
+                                .step_by(distance.into(), r.motion_start(cx)),
+                            gpui::ScrollDelta::Pixels(_) => {
+                                scroll.0.borrow_mut().scroll(distance.into())
+                            }
                         }
                     };
                     if moved {
@@ -226,16 +300,18 @@ impl Scroll {
             .child(Viewport {
                 owner: cx.weak_entity(),
                 strip,
+                surface,
+                height: if pan_y { frame.height } else { 0. },
                 origin: frame.start,
                 button: ribbon.options.theme.metrics().scroll_button_width(),
                 armed: ribbon
                     .press
                     .as_ref()
-                    .filter(|p| matches!(p.target, Target::Tab(_)) == strip)
+                    .filter(|p| Rc::ptr_eq(&self.0, &ribbon.viewport_for(&p.target).0))
                     .map(Rc::downgrade),
                 child: content.relative().size_full().into_any_element(),
                 scroll: self.clone(),
-                extent: frame.width,
+                extent: pan_x.then_some(frame.width),
                 rtl,
                 reveal: reveal.map(|(key, mut rect)| {
                     rect.start -= frame.start;
@@ -250,11 +326,13 @@ struct Viewport {
     armed: Option<std::rc::Weak<crate::input::Armed>>,
     owner: WeakEntity<Ribbon>,
     strip: bool,
+    surface: Option<u64>,
+    height: f32,
     origin: f32,
     button: f32,
     child: AnyElement,
     scroll: Scroll,
-    extent: f32,
+    extent: Option<f32>,
     rtl: bool,
     reveal: Option<(Target, Rect)>,
     count: bool,
@@ -290,7 +368,7 @@ impl Element for Viewport {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let (offset, mask, left, right) = {
+        let (offset, y, mask, left, right) = {
             let mut state = self.scroll.0.borrow_mut();
             // Wheel movement already cancels the press. Focus reveal of a
             // partially visible target can pan within the same viewport.
@@ -298,6 +376,14 @@ impl Element for Viewport {
             state.parent_clip = window.content_mask().bounds;
             state.bounds = bounds;
             state.origin = self.origin;
+            if self.surface.is_some() {
+                if state.height != self.height || previous.0.size.height != bounds.size.height {
+                    state.reveal = None;
+                }
+                state.height = self.height;
+                state.vertical_limit = (self.height - f32::from(bounds.size.height)).max(0.);
+                state.vertical = state.vertical.min(state.vertical_limit);
+            }
             if previous != (bounds, state.parent_clip) {
                 state.glide = None;
                 state.hold = None;
@@ -307,7 +393,7 @@ impl Element for Viewport {
             }
             state.arrange(
                 bounds.size.width.into(),
-                self.extent,
+                self.extent.unwrap_or_else(|| bounds.size.width.into()),
                 self.button,
                 self.reveal.clone(),
             );
@@ -345,13 +431,14 @@ impl Element for Viewport {
                 } else {
                     -state.offset
                 },
+                -state.vertical,
                 mask,
                 left,
                 right,
             )
         };
         window.with_content_mask(Some(mask), |window| {
-            window.with_element_offset(point(px(offset), px(0.)), |window| {
+            window.with_element_offset(point(px(offset), px(y)), |window| {
                 self.child.prepaint(window, cx);
             });
         });

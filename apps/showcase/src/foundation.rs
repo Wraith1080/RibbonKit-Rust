@@ -85,7 +85,15 @@ impl Showcase {
         let (key, label) = match option {
             Setting::Adaptive => ("adaptive", "Adaptive".into()),
             Setting::ReduceMotion => ("reduce-motion", "Reduce motion".into()),
-            Setting::Width => ("width", format!("Width · {}", demo.width.label())),
+            Setting::InlineOnly => ("inline-only", "Inline only".into()),
+            Setting::Width => (
+                "width",
+                if !demo.inline_only && demo.width == demo::PreviewWidth::Minimum {
+                    "Width · Collapsed".into()
+                } else {
+                    format!("Width · {}", demo.width.label())
+                },
+            ),
             Setting::Inspect => ("inspect", "Inspect".into()),
             Setting::Narrow => ("narrow", "Narrow".into()),
             Setting::Language => ("language", demo.language.button().to_owned()),
@@ -117,6 +125,14 @@ impl Showcase {
             .cursor_pointer()
             .h(px(31.))
             .px(px(11.))
+            .when(
+                demo.adaptive
+                    && matches!(
+                        option,
+                        Setting::Adaptive | Setting::InlineOnly | Setting::Width | Setting::Inspect
+                    ),
+                |b| b.px(px(7.)),
+            )
             .rounded(px(6.))
             .border_1()
             .flex()
@@ -306,7 +322,8 @@ impl Showcase {
                         if self.foundation().ribbon.read(cx).inline_widths().is_none() {
                             return bar.child("Select Home for inline sizing");
                         }
-                        bar.child(self.option(Width, p, cx))
+                        bar.child(self.option(InlineOnly, p, cx))
+                            .child(self.option(Width, p, cx))
                             .child(self.option(Inspect, p, cx))
                             .child(
                                 div()
@@ -319,7 +336,12 @@ impl Showcase {
                                     .text_size(px(12.))
                                     .text_color(p.muted)
                                     .child(demo.report.clone().unwrap_or_else(|| {
-                                        "Inline sizing · No flyouts yet".into()
+                                        if demo.inline_only {
+                                            "Resize and scroll"
+                                        } else {
+                                            "Click a collapsed group"
+                                        }
+                                        .into()
                                     })),
                             )
                     }),

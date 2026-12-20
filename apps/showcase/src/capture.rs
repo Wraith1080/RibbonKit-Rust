@@ -108,6 +108,10 @@ pub fn run(foundation: bool) {
                             (Page::Foundation, "dark-touch-inline-rtl"),
                             (Page::Foundation, "light-scroll-ltr"),
                             (Page::Foundation, "dark-touch-scroll-rtl"),
+                            (Page::Foundation, "light-collapsed-ltr"),
+                            (Page::Foundation, "dark-touch-collapsed-rtl"),
+                            (Page::Foundation, "light-flyout-ltr"),
+                            (Page::Foundation, "dark-touch-flyout-rtl"),
                         ]
                     } else {
                         &[
@@ -143,9 +147,44 @@ pub fn run(foundation: bool) {
                                 cx.notify();
                             })
                             .expect("set scene");
+                        let adaptive_scene =
+                            name.contains("-flyout-") || name.contains("-collapsed-");
+                        let mounted = adaptive_scene.then(|| {
+                            handle
+                                .update(cx, |this, _, _| this.foundation().ribbon())
+                                .unwrap()
+                        });
                         let image = cx
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
+                                if let Some(ribbon) = mounted {
+                                    let fit = ribbon.read(cx).inline_fit().unwrap();
+                                    println!("{name} {fit:?}");
+                                    assert!(
+                                        fit.groups.iter().any(
+                                            |(_, t)| *t == ribbonkit_core::GroupTier::Collapsed
+                                        )
+                                    );
+                                    if name.contains("-flyout-") {
+                                        let id = if name.starts_with("light-") {
+                                            "group.font"
+                                        } else {
+                                            "group.clipboard"
+                                        };
+                                        let id = ribbonkit_core::GroupId::from(id);
+                                        assert!(
+                                            ribbon
+                                                .update(cx, |r, cx| r.open_group(&id, window, cx))
+                                        );
+                                        window.draw(cx).clear(cx);
+                                        window.dispatch_keystroke(
+                                            gpui::Keystroke::parse("home").unwrap(),
+                                            cx,
+                                        );
+                                        window.draw(cx).clear(cx);
+                                        assert_eq!(ribbon.read(cx).open_group_id(), Some(&id));
+                                    }
+                                }
                                 if name.contains("-scroll-") {
                                     pan_rows(window, cx, 1.);
                                     window.draw(cx).clear(cx);
@@ -228,7 +267,15 @@ pub fn run(foundation: bool) {
                                 .expect("independent interior positions");
                             cx.update_window(handle.into(), |_, w, cx| pan_rows(w, cx, -1.))
                                 .expect("restore both offsets before the next scene");
-                        } else if foundation {
+                        } else if name.contains("-flyout-") {
+                            handle
+                                .update(cx, |this, w, cx| {
+                                    this.foundation()
+                                        .ribbon()
+                                        .update(cx, |r, cx| assert!(r.close_group(w, cx)));
+                                })
+                                .expect("close capture flyout");
+                        } else if foundation && !name.contains("-collapsed-") {
                             verify_foundation(&scene, percent, name);
                         }
                         println!("{name} {percent}% {w}x{h}");

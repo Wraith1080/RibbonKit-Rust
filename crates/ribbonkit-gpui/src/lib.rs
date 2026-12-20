@@ -3,6 +3,7 @@
 
 mod accessibility;
 mod fitting;
+mod flyout;
 mod focus;
 mod input;
 #[cfg(test)]

@@ -69,12 +69,21 @@ impl Ribbon {
         if value && self.gliding() {
             self.strip.0.borrow_mut().sample(None);
             self.body.0.borrow_mut().sample(None);
+            if let Some(f) = &self.groups.open {
+                f.scroll.0.borrow_mut().sample(None);
+            }
             cx.notify();
         }
     }
 
     fn gliding(&self) -> bool {
-        self.strip.0.borrow().glide.is_some() || self.body.0.borrow().glide.is_some()
+        self.strip.0.borrow().glide.is_some()
+            || self.body.0.borrow().glide.is_some()
+            || self
+                .groups
+                .open
+                .as_ref()
+                .is_some_and(|f| f.scroll.0.borrow().glide.is_some())
     }
 
     pub(crate) fn motion_start(&self, cx: &App) -> Option<Instant> {

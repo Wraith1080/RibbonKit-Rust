@@ -351,6 +351,103 @@ fn both_rows_share_a_clock_and_retire_replaced_frames_without_remeasuring() {
 }
 
 #[test]
+fn collapsed_commands_have_one_live_route_and_return_to_their_opener() {
+    use gpui::{px, size};
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    draft.tabs[0].groups[0].reduction = ribbonkit_core::GroupReduction::Collapse;
+    let (editor, cx) =
+        app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+    cx.simulate_accessibility_activation();
+    let ribbon = cx.update(|w, a| {
+        w.activate_window();
+        w.draw(a).clear(a);
+        let entity = editor.read(a).ribbon.clone();
+        assert!(Ribbon::focus_placement(
+            &entity,
+            "bold.favorite".into(),
+            w,
+            a
+        ));
+        entity
+    });
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            w.debug_a11y_tree_json().unwrap()
+        })
+    };
+    let click = |cx: &mut VisualTestContext, key| {
+        edge(cx, key, true);
+        edge(cx, key, false);
+    };
+    cx.simulate_resize(size(px(110.), px(400.)));
+    let closed = draw(cx);
+    assert!(
+        closed.contains(r#""expanded": false"#) && !closed.contains("Bold"),
+        "{closed}"
+    );
+    cx.update(|w, a| {
+        assert!(!Ribbon::focus_placement(
+            &ribbon,
+            "bold.primary".into(),
+            w,
+            a
+        ));
+        assert!(!Ribbon::activate_placement(
+            &ribbon,
+            "font.launcher".into(),
+            w,
+            a
+        ));
+    });
+    cx.simulate_keystrokes("down");
+    let open = draw(cx);
+    assert!(
+        open.contains(r#""expanded": true"#)
+            && open.matches(r#""label": "Bold""#).count() == 2
+            && open.matches("More font options").count() == 1,
+        "{open}"
+    );
+    click(cx, "space");
+    draw(cx);
+    cx.update(|_, a| {
+        assert_eq!(editor.read(a).clicks, ["bold.primary"]);
+        assert_eq!(
+            ribbon.read(a).open_group_id().unwrap().as_str(),
+            "group.font"
+        );
+    });
+    cx.simulate_keystrokes("shift-tab");
+    click(cx, "enter");
+    let closed = draw(cx);
+    assert!(
+        closed.contains(r#""expanded": false"#) && !closed.contains("Bold"),
+        "{closed}"
+    );
+    cx.update(|_, a| {
+        let host = editor.read(a);
+        assert_eq!(host.clicks, ["bold.primary", "font.launcher"]);
+        assert_eq!(host.executions.len(), 1);
+        assert!(host.selections.is_empty());
+    });
+    click(cx, "enter");
+    draw(cx);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_resize(size(px(800.), px(400.)));
+    let wide = draw(cx);
+    assert!(!wide.contains(r#""expanded":"#) && wide.matches("More font options").count() == 1);
+    click(cx, "enter");
+    cx.update(|_, a| {
+        assert_eq!(
+            editor.read(a).clicks,
+            ["bold.primary", "font.launcher", "bold.favorite"]
+        )
+    });
+}
+
+#[test]
 fn inline_widths_reuse_measurements_and_retire_old_sizes_on_replacement() {
     use gpui::{px, size};
     use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};
@@ -373,13 +470,13 @@ fn inline_widths_reuse_measurements_and_retire_old_sizes_on_replacement() {
         )
     });
     // The test host has no SVGs. Small still displays text and ties Medium.
-    assert_eq!(widths.len(), 2);
-    assert_eq!(warm.entries, 12); // 2 headers, 1 caption, 3 sizes × 3 occurrences
+    assert_eq!(widths.len(), 3);
+    assert_eq!(warm.entries, 13); // 2 headers, caption, opener, 3 sizes × 3 occurrences
     let full = widths[0].ceil();
     for (width, tier) in [
         (full, GroupTier::Full),
         (full - 1., GroupTier::Intermediate),
-        (60., GroupTier::Intermediate),
+        (60., GroupTier::Collapsed),
         (full, GroupTier::Full),
     ] {
         cx.simulate_resize(size(px(width), px(280.)));

@@ -519,6 +519,52 @@ Repeated the [isolated comparison](#reproduce-the-comparison) in ignored `artifa
 
 The matched median P95 increases were 0.08 ms for active and 0.36 ms for resize, below the [review thresholds](m3.md#intel-performance-review). Active handler and issue-to-render P95 were 135.0 and 460.5 µs on M2-G and 116.2 and 403.8 µs on M3-E. Each active run completed 180 clicks and executions. Each resize restored the full width with 15 entries and 13 handles, zero intrinsic requests and zero projections. The higher standalone active CPU did not persist in this comparison. First callback varied from 137.82 to 262.25 ms in the three M3-E active runs. Keep monitoring startup and longer intervals in M3-I. The slower retention cadence did not recur in these fresh processes. No interval exceeded 50 ms across the M3-E checks.
 
+## M3-F collapsed groups
+
+On 21 December 2026 the [M3-F worktree](m3.md#m3-f-verification) based on `95e0e14` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, Rust 1.100.1 x64 MSVC, GPUI 0.3.0, 125%. The laptop reported battery power during development. The release sampler recorded AC at launch and verified the executable hash, Intel(R) Graphics, driver 32.0.101.8804 and `gpu_software=false`. No builds, captures or automation ran during sampling.
+
+These regression probes use the original fixed definitions and the earlier **Inline only** scroll fixture. The table shows medians of three fresh runs and the largest single interval. Timings measure root render callback spacing. They do not measure presentation latency or the cost of opening a popup. The [flyout tests](../crates/ribbonkit-gpui/src/flyout/tests.rs) check settled renders and retained counts under a controlled GPUI clock. The combined surface workload still needs the minimized body in a later slice.
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon scroll | 182.21 | 0.430 | 97.8 | 69.3 | 112 / 112 | 16.66 | 17.53 | 35.23 | 36.14 |
+| Ribbon | 192.26 | 0.625 | 100.6 | 72.5 | 355 / 355 | 16.66 | 17.32 | 34.41 | 35.31 |
+| Ribbon resize | 176.10 | 3.553 | 105.6 | 76.2 | 790 / 790 | 7.20 | 10.06 | 16.35 | 31.94 |
+
+**Scrolling.** P95 was 17.77, 17.53 and 17.53 ms. Each process made 80 motion requests across four animated cycles and zero across two immediate cycles. Final render entry after reversal took 164.64–187.73 ms with motion and 1.58–13.41 ms without. All 18 settled checks recorded zero root renders, ribbon renders and motion requests. Each run kept 29 text entries and 20 handles with zero projections, intrinsic requests, misses, clicks and selections. Median handler P95 was 92.2 µs.
+
+**Active and resize.** Active P95 was 17.32, 17.31 and 17.42 ms over 355, 356 and 354 transitions. Median handler and issue-to-render P95 were 115.0 and 358.9 µs. Resize P95 was 10.06, 10.03 and 10.37 ms. Every sweep crossed the clipping threshold and restored width 1000, 15 entries and 13 handles without new projections, text requests or misses. Private memory after five seconds was 74.2, 74.3 and 74.5 MiB.
+
+**Idle.** Idle and Foundations each recorded zero, one and zero root renders in the three six-second samples. Both isolated redraws coincided with pointer and activation changes at 4.685 s and 4.640 s respectively. Foundations had one child render and two arrangements with no notification, projection or text request. Repeating both probes produced zero renders. Median CPU, working set and private memory across the original three were 0.039%, 96.5 MiB and 68.7 MiB for idle and 0.059%, 96.3 MiB and 68.0 MiB for Foundations.
+
+**Recovery.** Five active and resize cycles in one process restored width 1000 without clipping, 16 cache entries and 13 focus handles every time. Only the first active phase missed the text cache once. All five active phases completed 360 transitions with P95 from 17.32 to 17.51 ms. Resize P95 ranged from 10.12 to 10.91 ms. The maximum interval was 26.96 ms. Private memory started at 76.6 MiB. Five-second recovery samples were 74.5, 73.4, 77.1, 75.2 and 75.3 MiB.
+
+Reproduce the standalone measurements from the repository root with fresh run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='229B8B75FEE30BAF6DBEA1C52CE0F58E32F75C692CF25FE4F932F05BE6CDAA88' }
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-scroll,ribbon,ribbon-resize -Repeat 3 -RunName m3f-controls-01
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -Repeat 3 -RunName m3f-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3f-retention-01
+```
+
+### M3-F comparison against M3-E
+
+The initial scroll P99, active P99 and resize CPU warranted a second check. Used the [isolated comparison procedure](#reproduce-the-comparison) in ignored `artifacts/m3f-fixed-comparison`. The retained [M3-E binary](m3.md#m3-e-verification) matched its published SHA-256. The same sampler checked the hash and Intel hardware for each launch. Ran E/F, F/E, E/F at one executable path with `-Workload ribbon-scroll,ribbon,ribbon-resize` for each version. All 18 processes reported AC and driver 32.0.101.8804. Values are medians of three runs per version.
+
+| Workload | E P95 ms | F P95 ms | E P99 ms | F P99 ms | E CPU % | F CPU % | E / F private MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon scroll | 17.26 | 17.48 | 17.74 | 33.18 | 0.469 | 0.410 | 69.3 / 69.1 |
+| Ribbon | 17.43 | 17.37 | 34.50 | 19.43 | 0.683 | 0.781 | 72.3 / 71.8 |
+| Ribbon resize | 10.64 | 10.47 | 16.65 | 16.63 | 3.359 | 3.359 | 76.3 / 76.3 |
+
+**What to monitor.** Median P95 moved by at most 0.22 ms. Resize P95 for F was 14.18, 10.25 and 10.47 ms. The first sweep produced 557 renders, the others 775 and 761. All restored the original fit and counts. Active CPU was higher for F here, although its standalone median was lower than E in this comparison. The matched active maximum was 35.38 ms for E and 35.09 ms for F.
+
+The [nearest-rank calculation](../apps/showcase/src/motion.rs) makes P99 the maximum for these short scroll samples of 81–82 intervals. F peaked at 34.43, 19.22 and 33.18 ms against E at 17.67, 17.74 and 18.28 ms. An earlier [M3-E run](#m3-e-scroll-motion) reached 35.14 ms. The repeated long intervals in F deserve further tracing. Median scroll handler P95 was 80.8 µs versus 90.2 µs in E. Both had zero projections or text requests during the probe, and no flyout was open. These counters do not identify a cause. No callback interval exceeded 50 ms across the standalone and matched runs. Keep presentation tracing and the matched M2-G review in M3-I.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

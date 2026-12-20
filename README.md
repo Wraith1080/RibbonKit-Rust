@@ -20,7 +20,9 @@ Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text 
 
 Use `theme.metrics().measure_classic(&session, &mut measurer)?` to measure the selected tab's alternatives once. Call `measured.arrange(width, &mut tiers)?` with the full logical width and a reusable `Vec<GroupTier>`. Iterate `layout.groups()` to read the chosen sizes and rectangles. Use `measure_classic_inline` for a host that can resize commands but cannot open a collapsed group. See the [measurement contract](docs/m3.md#measure-once-arrange-many-times) and [consumer tests](crates/ribbonkit-themes/tests/classic.rs).
 
-The GPUI ribbon automatically fits a selected tab that uses `Resize` or `ResizeThenCollapse`. It uses the width its parent gives it. `Collapse` stays expanded and `ResizeThenCollapse` only resizes until flyouts arrive in M3-F. Existing fixed definitions keep their original layout. See [live fitting](docs/m3.md#gpui-width-and-lifetime-proof) and the [public GPUI tests](crates/ribbonkit-gpui/tests/consumer.rs).
+The GPUI ribbon fits adaptive tabs to the width their parent gives them. `Collapse` can replace a group with one named button. `ResizeThenCollapse` tries smaller inline sizes first. Set `Group.collapsed_icon` to an optional asset key registered with `RibbonResources::icon`. Fixed definitions keep their original layout. See [live fitting](docs/m3.md#gpui-width-and-lifetime-proof) and the [public GPUI tests](crates/ribbonkit-gpui/tests/consumer.rs).
+
+Use [Ribbon::open_group](crates/ribbonkit-gpui/src/flyout.rs) on an enabled collapsed group after layout. `open_group_id()` identifies the active group and `close_group` dismisses it. The full commands and launcher use the same session, IDs and activation sink. `focus_placement` and `activate_placement` return false for a closed group's children. Address a command directly in the host for an application shortcut.
 
 ## Mount the GPUI ribbon
 
@@ -87,11 +89,13 @@ Run the helper once in each new PowerShell session from the repository root. In 
 
 Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
 
-On Home, choose **Adaptive** and resize the window. Click **Width** to cycle through Full, First step, Minimum, Overflow and Auto. Clipboard stacks first, then drops labels where icons are available. **Inspect** takes a snapshot of body viewport and content width, group tiers in authored order (F, I and S for Full, Intermediate and Smallest), tab and body scroll offsets, and click count. Click it again to refresh. Toggle **Adaptive** off to restore the original sample.
+On Home, choose **Adaptive** and click **Width** three times to reach **Collapsed**. Open **Font** and toggle Bold twice. Its copy in Favorites updates each time. Escape returns to the opener. Open **Clipboard** and try Copy, then reopen it and try the launcher. Both dismiss the flyout. Only Copy executes a command.
+
+Enter, Space or Down enters at the first eligible command. Up enters at the last. Tab and Shift+Tab cycle within the flyout. Try arrow keys, Home and End, then widen the editor while a command has focus. **Inline only** restores the earlier resize and scroll example. **Inspect** shows viewport and extent, group tiers (F, I, S, C for Full, Intermediate, Smallest and Collapsed), offsets and clicks. Click again to refresh. Toggle **Adaptive** off to return to the fixed sample.
 
 Choose **Adaptive → Narrow** to constrain the ribbon to 224 logical pixels and overflow both rows. Click or hold a chevron on the tab strip, then do the same in the ribbon body. Only that row moves. Try the wheel, Shift-wheel or horizontal pan, then use the keyboard to reveal a command. Switch on **RTL** and **Touch** together. Switching tabs resets the body to its logical start.
 
-The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on fixed and adaptive ribbons. They stay out of the Tab sequence. Use `RibbonResources::scroll_name` with `ScrollAction::{StripStart, StripEnd, BodyStart, BodyEnd}` for translated automation names. Start is on the right in RTL. Each button supports Invoke and eligible commands and tabs support ScrollIntoView.
+The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on fixed and adaptive ribbons. They stay out of the Tab sequence. Use `RibbonResources::scroll_name` with `ScrollAction::{StripStart, StripEnd, BodyStart, BodyEnd, FlyoutStart, FlyoutEnd}` for translated automation names. Start is on the right in RTL. Each button supports Invoke and eligible commands and tabs support ScrollIntoView.
 
 [Scroll motion](docs/m3.md#m3-e-implementation) lasts 160 ms for a button or wheel step. Reverse during a glide, then try **Reduce motion** for immediate steps. Direct pixel input and focus reveal always move immediately. **Inspect** shows the current offsets and any pending destination. Hosts can opt out through `RibbonOptions::reduce_motion(true)` at construction or `Ribbon::set_reduce_motion` at runtime. GPUI's application preference also disables animation.
 
@@ -118,9 +122,9 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 56 images under `artifacts/foundation` cover seven fixed and six adaptive scenes at four scales, plus four narrow pointer states at 125%. Full and First step use a wider editor so both tiers fit. The two scroll scenes show all four arrows with the rows at different positions.
+Use `cargo run --offline --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 72 images under `artifacts/foundation` cover seven fixed and ten adaptive scenes at four scales, plus four narrow pointer states at 125%. The new scenes show light Compact LTR and dark Touch RTL before and after opening a group with keyboard focus.
 
-On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It then switches to Adaptive, checks the changing Clipboard targets and automation identity, and returns to the fixed definition. It closes the test window when finished.
+On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the fixed and inline sequences, then verifies collapsed groups, focus return, stale providers, dismissal and click counts. Use `-Flyouts` for just the collapsed group checks. The script closes its test window when finished.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
