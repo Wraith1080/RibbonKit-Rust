@@ -31,6 +31,29 @@ pub struct ButtonMetrics {
     pub small_padding: Insets,
 }
 
+/// The group opener has its own margins and a fixed icon in both densities.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenerMetrics {
+    pub margin: Insets,
+    pub padding: Insets,
+    pub icon: f32,
+    pub label_gap: f32,
+    /// Centerline bounds of the down chevron, before stroking.
+    pub chevron: Size,
+    pub chevron_stroke: f32,
+    pub chevron_margin: Insets,
+}
+
+/// The outer shadow allowance is separate from the popup's visible edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlyoutMetrics {
+    pub border: f32,
+    pub radius: f32,
+    pub padding: Insets,
+    pub shadow_margin: Insets,
+    pub shadow: Shadow,
+}
+
 /// Density-specific constraints from the WPF groups and buttons templates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
@@ -48,6 +71,8 @@ pub struct Metrics {
     pub group_margin: Insets,
     /// Minimum width with visible commands, excluding group margins and separator.
     pub group_min_width: f32,
+    pub opener: OpenerMetrics,
+    pub flyout: FlyoutMetrics,
     pub caption_padding: Insets,
     pub separator_margin: Insets,
     pub separator_width: f32,
@@ -98,6 +123,26 @@ impl Metrics {
             row_margin: Insets::symmetric(6., 2.),
             group_margin: Insets::new(4., 2., 4., 0.),
             group_min_width: 72.,
+            opener: OpenerMetrics {
+                margin: Insets::symmetric(1., 1.),
+                padding: Insets::symmetric(8., 4.),
+                icon: 32.,
+                label_gap: 4.,
+                chevron: Size::new(7., 3.5),
+                chevron_stroke: 1.5,
+                chevron_margin: Insets::new(0., 3., 0., 1.),
+            },
+            flyout: FlyoutMetrics {
+                border: 1.,
+                radius: 6.,
+                padding: Insets::symmetric(6., 4.),
+                shadow_margin: Insets::new(4., 2., 8., 8.),
+                shadow: Shadow {
+                    blur_radius: 8.,
+                    offset_y: 2.,
+                    opacity: 0.25,
+                },
+            },
             caption_padding: Insets::new(2., 3., 2., 4.),
             separator_margin: Insets::symmetric(1., 10.),
             separator_width: 1.,

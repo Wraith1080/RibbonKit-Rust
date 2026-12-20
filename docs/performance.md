@@ -356,6 +356,35 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 2 -RunName m3a-controls-02
 ```
 
+## M3-B fixed ribbon check
+
+On 20 December 2026 the [M3-B worktree](m3.md#m3-b-verification) based on `0c85ce2` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, on AC at 125%, Rust 1.100.1 x64 MSVC and GPUI 0.3.0. Every process matched the ordinary release hash below and reported Intel(R) Graphics, driver 32.0.101.8804, `gpu_software=false`. No builds or captures ran during sampling. The showcase still calls fixed layout. These are standalone regression checks. Adaptive rendering and matched comparisons remain for later slices.
+
+Idle and Foundations idle each recorded zero root renders in one six-second probe. Foundations also recorded zero ribbon renders, projections, intrinsic requests, arrangements and notifications with 15 entries and 13 handles. CPU was 0.039% and 0.117% respectively. Working set and private memory were 90.0/62.2 and 104.9/76.9 MiB.
+
+Three fresh processes per active workload produced the following medians. Max is the longest root callback interval across runs. CPU is normalized to the machine. See [measurement method](#measurement-method) for timing limits.
+
+| Fixed workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | 143.19 | 0.585 | 98.1 | 70.0 | 360 / 360 | 16.66 | 17.39 | 18.26 | 34.51 |
+| Ribbon resize | 145.45 | 2.694 | 102.7 | 74.6 | 827 / 827 | 7.04 | 10.33 | 16.83 | 27.88 |
+
+Active P95 values were 17.57, 17.29 and 17.39 ms with 360, 359 and 360 transitions. All three delivered 180 clicks and 180 executions. Median per-run handler and issue-to-render P95 were 74.0 and 260.5 µs. Resize P95 was 12.88 ms on the first run and 10.33 and 9.89 ms on two repeats. The median was 0.07 ms above the historical M2-G value. The slower first run remains unexplained. All sweeps crossed the clip threshold with zero projections and zero intrinsic requests. Each returned to width 1000 with 15 entries and 13 handles. No timed interval exceeded 50 ms.
+
+In one separate five-cycle process, each active and resize pair restored width 1000 without clipping, 16 entries and 13 handles. Only the first active phase missed the text cache once. Private memory started at 77.6 MiB. Five-second recovery readings were 75.0, 75.8, 64.5, 77.5 and 76.2 MiB. Active P95 ranged from 17.28 to 17.52 ms and resize P95 from 9.86 to 10.83 ms. The longest interval in these cycles was 19.70 ms.
+
+To reproduce with the same binary, use fresh run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='1155CBFFB42CC5B6B1788666B62FB5A170C1DC491E7ABDCB0134A87EF046D5CD' }
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -RunName m3b-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize,ribbon-retention -RunName m3b-controls-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 2 -RunName m3b-controls-02
+```
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

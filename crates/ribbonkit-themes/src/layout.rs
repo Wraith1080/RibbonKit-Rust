@@ -1,6 +1,12 @@
-//! Fixed classic ribbon layout. The renderer supplies text and icon availability.
-//! The result contains only typed identities and logical rectangles. Cache it
-//! across paint changes, window resizes and direction changes.
+//! Fixed and adaptive classic ribbon layout in logical pixels.
+//! Use [Metrics::layout] for Full only, or [Metrics::measure_classic] to cache
+//! variants and [MeasuredClassic::arrange] to fit them without a shaper.
+
+mod classic;
+pub use classic::{
+    ClassicLayout, FlyoutBox, GroupFace, GroupVariant, GroupVariants, MeasuredClassic, OpenerBox,
+    PlacedGroup,
+};
 
 use crate::{ControlSize, Font, Insets, Metrics, Rect, Size};
 use ribbonkit_core::{
@@ -18,6 +24,38 @@ pub trait Measure {
     /// True if the host resolved a usable icon, including Large's normal fallback.
     /// False selects a text-only layout even for an authored Small placement.
     fn has_icon(&mut self, item: &Placement) -> bool;
+
+    /// Hosts with size-specific assets can override this to avoid a temporary
+    /// placement. Resolve Large with regular fallback, other sizes with regular only.
+    fn has_icon_for(&mut self, item: &Placement, size: ControlSize) -> bool {
+        if size == item.size {
+            self.has_icon(item)
+        } else {
+            self.has_icon(&Placement {
+                size,
+                ..item.clone()
+            })
+        }
+    }
+
+    /// Called only for a declared opener key. Unresolved assets take no space.
+    fn has_group_icon(&mut self, _group: &Group) -> bool {
+        false
+    }
+
+    /// Separate cache entries for command sizes and for caption versus opener.
+    /// The default preserves existing single-presentation measurers.
+    fn text_for(&mut self, request: TextRequest<'_>, _role: TextRole) -> Size {
+        self.text(request)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextRole {
+    Header,
+    Caption,
+    Command(ControlSize),
+    Opener,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,8 +77,8 @@ impl TextRequest<'_> {
             .map_or(1, |limit| (limit.height / line_height).floor() as usize)
     }
 
-    fn measure(self, host: &mut impl Measure) -> Result<Size, LayoutError> {
-        let size = host.text(self);
+    fn measure(self, host: &mut impl Measure, role: TextRole) -> Result<Size, LayoutError> {
+        let size = host.text_for(self, role);
         if !size.width.is_finite()
             || !size.height.is_finite()
             || size.width < 0.
@@ -117,6 +155,15 @@ pub struct GroupBox {
     pub items: Vec<ButtonBox>,
 }
 
+/// Expanded content, excluding the outer margins and inter-group separator.
+/// Adaptive variants use the top and logical start of the group as their origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpandedBox {
+    pub caption: Rect,
+    pub launcher: Option<LauncherBox>,
+    pub items: Vec<ButtonBox>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LauncherBox {
     pub id: PlacementId,
@@ -144,6 +191,42 @@ impl Metrics {
         session: &RibbonSession,
         host: &mut impl Measure,
     ) -> Result<RibbonLayout, LayoutError> {
+        let mut plan = self.headers(session, host)?;
+        if plan.headers.is_empty() {
+            return Ok(plan);
+        }
+        let mut groups = Vec::new();
+        let mut content = Size::default();
+        for group in visible_groups(session) {
+            let measured = self.measure_group(group, session, host)?;
+            content.width += measured.advance;
+            content.height = content.height.max(measured.height);
+            groups.push(measured);
+        }
+        self.size_body(&mut plan, content)?;
+        let row = self.frame(&plan, plan.body.width).row;
+        let mut start = row.start;
+        for group in groups {
+            let bounds = group.bounds(self, start, row);
+            let content = group.arrange_content(self, bounds);
+            plan.groups.push(GroupBox {
+                id: group.group.id.clone(),
+                bounds,
+                caption: content.caption,
+                launcher: content.launcher,
+                separator: self.separator(start, group.advance, row),
+                items: content.items,
+            });
+            start += group.advance;
+        }
+        Ok(plan)
+    }
+
+    fn headers(
+        &self,
+        session: &RibbonSession,
+        host: &mut impl Measure,
+    ) -> Result<RibbonLayout, LayoutError> {
         let mut plan = RibbonLayout::default();
         let Some(selected) = session.selected_tab() else {
             return Ok(plan);
@@ -166,7 +249,7 @@ impl Metrics {
                 font: self.font,
                 wrap: None,
             }
-            .measure(host)?;
+            .measure(host, TextRole::Header)?;
             let size = self.tab_size(text);
             let bounds = Rect::new(start, self.strip_margin.top, size.width, size.height);
             let label = bounds.inset(self.tab_padding).centered(text);
@@ -187,45 +270,36 @@ impl Metrics {
             header_height + self.strip_margin.vertical(),
         );
 
-        let tab = definition
-            .tab(selected)
-            .expect("selection belongs to the definition");
-        let mut groups = Vec::with_capacity(tab.groups.len());
-        let mut content = Size::default();
-        for group in &tab.groups {
-            let target = Target::Group(group.id.clone());
-            if !session
-                .state(&target)
-                .expect("group in current definition")
-                .visible
-            {
-                continue;
-            }
-            let measured = self.measure_group(group, session, host)?;
-            content.width += measured.advance;
-            content.height = content.height.max(measured.height);
-            groups.push(measured);
-        }
+        Ok(plan)
+    }
+
+    fn size_body(&self, plan: &mut RibbonLayout, mut content: Size) -> Result<(), LayoutError> {
         content.height = self.groups_row_height(content.height);
-        plan.body = content
-            .padded(self.row_margin)
-            .padded(Insets::symmetric(self.body_border, self.body_border))
-            .padded(self.body_margin);
+        plan.body = self.body_size(content);
         if !plan.height().is_finite()
             || !plan.strip.width.is_finite()
             || !plan.body.width.is_finite()
         {
             return Err(LayoutError::Overflow);
         }
+        Ok(())
+    }
 
-        let row = self.frame(&plan, plan.body.width).row;
-        let mut start = row.start;
-        for group in groups {
-            let advance = group.advance;
-            plan.groups.push(group.arrange(self, start, row));
-            start += advance;
-        }
-        Ok(plan)
+    fn body_size(&self, content: Size) -> Size {
+        content
+            .padded(self.row_margin)
+            .padded(Insets::symmetric(self.body_border, self.body_border))
+            .padded(self.body_margin)
+    }
+
+    fn separator(&self, start: f32, advance: f32, row: Rect) -> Rect {
+        Rect::new(
+            start + advance - self.separator_margin.horizontal() - self.separator_width,
+            row.top,
+            self.separator_margin.horizontal() + self.separator_width,
+            row.height,
+        )
+        .inset(self.separator_margin)
     }
 
     /// Use the same metrics that produced the layout. The natural widths
@@ -274,7 +348,7 @@ impl Metrics {
             font: self.caption_font,
             wrap: None,
         }
-        .measure(host)?;
+        .measure(host, TextRole::Caption)?;
         let slots = self.group_label_insets(launcher.is_some());
         let band = Size::new(
             caption.width + slots.horizontal(),
@@ -296,15 +370,26 @@ impl Metrics {
                     .definition()
                     .command(&item.command)
                     .expect("validated command");
-                buttons.push(self.measure_button(item, &command.label, limit, host)?);
+                buttons.push(self.measure_button(item, item.size, &command.label, limit, host)?);
             }
         }
+        self.compose(group, launcher, band, limit, buttons)
+    }
+
+    fn compose<'a>(
+        &self,
+        group: &'a Group,
+        launcher: Option<&'a PlacementId>,
+        band: Size,
+        limit: Option<f32>,
+        buttons: Vec<MeasuredButton<'a>>,
+    ) -> Result<MeasuredGroup<'a>, LayoutError> {
         let mut block = Size::default();
         let mut stack_height: f32 = 0.;
         for column in button_columns(group.layout, limit, &buttons) {
             block.width += column.size.width;
             block.height = block.height.max(column.size.height);
-            if buttons[column.items.start].item.size != ControlSize::Large {
+            if buttons[column.items.start].size != ControlSize::Large {
                 stack_height = stack_height.max(column.size.height);
             }
         }
@@ -321,6 +406,9 @@ impl Metrics {
             + self.separator_margin.horizontal()
             + self.separator_width;
         let height = block.height + band.height + self.group_margin.vertical();
+        if !advance.is_finite() || !height.is_finite() {
+            return Err(LayoutError::Overflow);
+        }
         Ok(MeasuredGroup {
             group,
             launcher,
@@ -338,17 +426,18 @@ impl Metrics {
     fn measure_button<'a>(
         &self,
         item: &'a Placement,
+        size: ControlSize,
         label: &Label,
         limit: Option<f32>,
         host: &mut impl Measure,
     ) -> Result<MeasuredButton<'a>, LayoutError> {
         let b = self.button;
-        let large = item.size == ControlSize::Large;
-        let has_icon = host.has_icon(item);
-        let icon_size = self.icon_size(item.size);
+        let large = size == ControlSize::Large;
+        let has_icon = host.has_icon_for(item, size);
+        let icon_size = self.icon_size(size);
         let icon = if has_icon { icon_size } else { 0. };
-        let icon_only = has_icon && item.size == ControlSize::Small;
-        let padding = match item.size {
+        let icon_only = has_icon && size == ControlSize::Small;
+        let padding = match size {
             ControlSize::Large => b.large_padding,
             ControlSize::Small if icon_only => b.small_padding,
             _ => b.medium_padding,
@@ -378,7 +467,7 @@ impl Metrics {
                 font: self.font,
                 wrap,
             }
-            .measure(host)?;
+            .measure(host, TextRole::Command(size))?;
             if let Some(limit) = wrap {
                 text.height = text.height.max(b.large_label_min_height).min(limit.height);
             }
@@ -397,10 +486,11 @@ impl Metrics {
             // Reserve only the height, never an empty horizontal icon slot.
             Size::new(icon + gap + label.width + end, icon_size.max(label.height))
         };
-        let mut target = self.button_size(item.size, content.padded(padding).padded(chrome));
+        let mut target = self.button_size(size, content.padded(padding).padded(chrome));
         target.height = target.height.min(max_height);
         Ok(MeasuredButton {
             item,
+            size,
             outer: target.padded(b.outer_margin),
             padding,
             icon,
@@ -408,6 +498,20 @@ impl Metrics {
             text,
         })
     }
+}
+
+fn visible_groups(session: &RibbonSession) -> impl Iterator<Item = &Group> {
+    session
+        .selected_tab()
+        .and_then(|id| session.definition().tab(id))
+        .into_iter()
+        .flat_map(|tab| &tab.groups)
+        .filter(|group| {
+            session
+                .state(&Target::Group(group.id.clone()))
+                .expect("group in current definition")
+                .visible
+        })
 }
 
 struct MeasuredGroup<'a> {
@@ -423,8 +527,10 @@ struct MeasuredGroup<'a> {
     height: f32,
 }
 
+#[derive(Clone, Copy)]
 struct MeasuredButton<'a> {
     item: &'a Placement,
+    size: ControlSize,
     outer: Size,
     padding: Insets,
     icon: f32,
@@ -442,21 +548,22 @@ fn button_columns(
     columns(
         layout,
         limit,
-        buttons
-            .iter()
-            .map(|button| (button.item.size, button.outer)),
+        buttons.iter().map(|button| (button.size, button.outer)),
     )
 }
 
 impl MeasuredGroup<'_> {
-    fn arrange(&self, m: &Metrics, start: f32, row: Rect) -> GroupBox {
-        let bounds = Rect::new(
+    fn bounds(&self, m: &Metrics, start: f32, row: Rect) -> Rect {
+        Rect::new(
             start,
             row.top,
             self.width + m.group_margin.horizontal(),
             row.height,
         )
-        .inset(m.group_margin);
+        .inset(m.group_margin)
+    }
+
+    fn arrange_content(&self, m: &Metrics, bounds: Rect) -> ExpandedBox {
         let band_height = self.band.height.min(bounds.height);
         let band = Rect::new(
             bounds.start,
@@ -476,13 +583,6 @@ impl MeasuredGroup<'_> {
             )
             .centered(m.launcher),
         });
-        let separator = Rect::new(
-            start + self.advance - m.separator_margin.horizontal() - m.separator_width,
-            row.top,
-            m.separator_margin.horizontal() + m.separator_width,
-            row.height,
-        )
-        .inset(m.separator_margin);
 
         let mut items = Vec::with_capacity(self.buttons.len());
         let mut x = bounds.start + (bounds.width - self.block_width) / 2.;
@@ -494,7 +594,7 @@ impl MeasuredGroup<'_> {
             // Short trailing stacks still start at the first stacked row.
             let first = &self.buttons[column.items.start];
             let height =
-                if self.group.layout == GroupLayout::Row || first.item.size == ControlSize::Large {
+                if self.group.layout == GroupLayout::Row || first.size == ControlSize::Large {
                     column.size.height
                 } else {
                     self.stack_height
@@ -507,12 +607,9 @@ impl MeasuredGroup<'_> {
             }
             x += column.size.width;
         }
-        GroupBox {
-            id: self.group.id.clone(),
-            bounds,
+        ExpandedBox {
             caption,
             launcher,
-            separator,
             items,
         }
     }
@@ -524,7 +621,7 @@ impl MeasuredButton<'_> {
         let chrome = target.inset(Insets::symmetric(m.chrome_margin, m.chrome_margin));
         let content = chrome.inset(self.padding);
         let has_icon = self.icon > 0.;
-        let large = self.item.size == ControlSize::Large;
+        let large = self.size == ControlSize::Large;
         let mut icon = content.centered(Size::new(self.icon, self.icon));
         let label = self.text.map(|text| {
             if !has_icon {

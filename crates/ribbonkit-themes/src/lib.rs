@@ -20,8 +20,8 @@ mod colors;
 pub mod layout;
 mod metrics;
 
-pub use colors::{ButtonLayers, ButtonState, Colors, Rgb};
-pub use metrics::{ButtonMetrics, Font, Metrics, Shadow};
+pub use colors::{ButtonLayers, ButtonState, ClassicColors, Colors, Rgb};
+pub use metrics::{ButtonMetrics, FlyoutMetrics, Font, Metrics, OpenerMetrics, Shadow};
 pub use ribbonkit_core::layout::{Direction, Insets, Rect, Size};
 pub use ribbonkit_core::{ControlSize, Density};
 
@@ -46,8 +46,10 @@ pub struct Office2024 {
 impl Office2024 {
     #[must_use]
     pub fn resolve(self) -> Theme {
+        let colors = Colors::resolve(self);
         Theme {
-            colors: Colors::resolve(self),
+            colors,
+            classic: ClassicColors::resolve(self.mode, colors),
             metrics: Metrics::resolve(self.density),
         }
     }
@@ -57,12 +59,17 @@ impl Office2024 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     colors: Colors,
+    classic: ClassicColors,
     metrics: Metrics,
 }
 
 impl Theme {
     pub fn colors(&self) -> &Colors {
         &self.colors
+    }
+
+    pub fn classic_colors(&self) -> &ClassicColors {
+        &self.classic
     }
 
     pub fn metrics(&self) -> &Metrics {

@@ -16,6 +16,65 @@ fn settings(mode: Mode) -> Office2024 {
 }
 
 #[test]
+fn classic_overflow_uses_opaque_office_surfaces_and_pressed_openers() {
+    for (mode, background, edge) in [
+        (Mode::Light, 0xffffff, 0xd1d1d1),
+        (Mode::Dark, 0x202020, 0x555555),
+    ] {
+        let theme = settings(mode).resolve();
+        let c = theme.colors();
+        let roles = theme.classic_colors();
+        assert_eq!(roles.strip_scroll, rgb(background));
+        assert_eq!(roles.body_scroll, c.body);
+        assert_eq!(roles.flyout, rgb(background));
+        assert_eq!(roles.flyout_border, rgb(edge));
+        assert_eq!(roles.opener_text, c.primary_text);
+        assert_eq!(roles.chevron, c.secondary_text);
+        for checked in [false, true] {
+            for hovered in [false, true] {
+                for pressed in [false, true] {
+                    let fill = c.opener_fill(ButtonState {
+                        checked,
+                        hovered,
+                        pressed,
+                    });
+                    assert_eq!(
+                        fill,
+                        if checked || pressed {
+                            c.pressed
+                        } else if hovered {
+                            c.hover
+                        } else {
+                            c.body
+                        }
+                    );
+                }
+            }
+        }
+        let flyout = theme.metrics().flyout;
+        assert_eq!((flyout.border, flyout.radius), (1., 6.));
+        assert_eq!(
+            (
+                flyout.shadow.blur_radius,
+                flyout.shadow.offset_y,
+                flyout.shadow.opacity
+            ),
+            (8., 2., 0.25)
+        );
+        let custom = Office2024 {
+            mode,
+            accent: Some(TEAL),
+            colored_title: true,
+            density: Density::Touch,
+        }
+        .resolve();
+        assert_eq!(custom.classic_colors(), roles);
+        assert_eq!(custom.metrics().flyout, flyout);
+        assert_eq!(custom.control_opacity(false), 0.4);
+    }
+}
+
+#[test]
 fn automatic_light_matches_office_2024() {
     let defaults = Office2024::default();
     assert_eq!(defaults.mode, Mode::Light);

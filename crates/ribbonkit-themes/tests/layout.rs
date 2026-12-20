@@ -475,6 +475,63 @@ fn constrained_frames_and_color_changes_reuse_the_natural_plan() {
 }
 
 #[test]
+fn all_fixed_adaptive_geometry_matches_m2_even_when_the_viewport_disappears() {
+    use ribbonkit_themes::layout::GroupFace;
+    for density in [Density::Compact, Density::Touch] {
+        for composition in [GroupLayout::Row, GroupLayout::Columns] {
+            let m = metrics(density);
+            let mut d = draft(&[Large, Medium, Small, Medium, Small]);
+            d.tabs[0].groups[0].layout = composition;
+            let mut second = Group::new("second", "Second");
+            second.items.push(Placement::new("last", "edit"));
+            d.tabs[0].groups.push(second);
+            let s = RibbonSession::new(d.build().unwrap());
+            let mut host = Fixture::default();
+            let fixed = m.layout(&s, &mut host).unwrap();
+            let old_requests = std::mem::take(&mut host.measured);
+            let measured = m.measure_classic(&s, &mut host).unwrap();
+            assert_eq!(host.measured, old_requests);
+            let mut scratch = Vec::new();
+            for width in [800., fixed.body.width, 125.25, 10., 0.] {
+                let layout = measured.arrange(width, &mut scratch).unwrap();
+                assert_eq!(layout.frame, m.frame(&fixed, width));
+                assert_eq!(layout.strip, fixed.strip);
+                assert_eq!(layout.body, fixed.body);
+                assert_eq!(layout.headers, fixed.headers);
+                assert_eq!(layout.marker, fixed.marker);
+                assert_eq!(layout.groups().len(), fixed.groups.len());
+                for (placed, g) in layout.groups().zip(&fixed.groups) {
+                    assert_eq!(placed.id, &g.id);
+                    assert_eq!(placed.bounds, g.bounds, "host width {width}");
+                    assert_eq!(placed.separator, g.separator);
+                    let GroupFace::Expanded { content, .. } = placed.face else {
+                        panic!("fixed opener")
+                    };
+                    assert_eq!(placed.place(content.caption), g.caption);
+                    assert_eq!(
+                        content
+                            .launcher
+                            .as_ref()
+                            .map(|l| (&l.id, placed.place(l.target))),
+                        g.launcher.as_ref().map(|l| (&l.id, l.target))
+                    );
+                    assert_eq!(content.items.len(), g.items.len());
+                    for (local, old) in content.items.iter().zip(&g.items) {
+                        assert_eq!(local.id, old.id);
+                        assert_eq!(local.column, old.column);
+                        assert_eq!(placed.place(local.target), old.target);
+                        assert_eq!(placed.place(local.chrome), old.chrome);
+                        assert_eq!(placed.place(local.outer), old.outer);
+                        assert_eq!(local.icon.map(|r| placed.place(r)), old.icon);
+                        assert_eq!(local.label.map(|r| placed.place(r)), old.label);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn bad_measurements_cannot_publish_nonfinite_geometry() {
     let m = metrics(Density::Compact);
     let s = session(&[Large]);

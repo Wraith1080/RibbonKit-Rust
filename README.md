@@ -8,13 +8,19 @@ The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, gro
 
 Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
 
-Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths. The current theme layout and GPUI view still use full sizes.
+Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths.
 
 ## Measure a fixed ribbon
 
 `Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.
 
 Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text shaper and icon availability. Call `theme.metrics().layout(&session, &mut measurer)?` to obtain natural sizes and logical rectangles for the visible headers and selected groups. On resize use `theme.metrics().frame(&plan, width)` to recalculate viewports. Use `rect.left(direction, width)` to mirror coordinates at the host boundary. The [layout tests](crates/ribbonkit-themes/tests/layout.rs) demonstrate both densities with deterministic text extents.
+
+## Measure an adaptive ribbon
+
+Use `theme.metrics().measure_classic(&session, &mut measurer)?` to measure the selected tab's alternatives once. Call `measured.arrange(width, &mut tiers)?` with the full logical width and a reusable `Vec<GroupTier>`. Iterate `layout.groups()` to read the chosen sizes and rectangles. Use `measure_classic_inline` for a host that can resize commands but cannot open a collapsed group. See the [measurement contract](docs/m3.md#measure-once-arrange-many-times) and [consumer tests](crates/ribbonkit-themes/tests/classic.rs).
+
+The GPUI view and showcase still use the fixed layout. Live inline fitting is planned for M3-C.
 
 ## Mount the GPUI ribbon
 

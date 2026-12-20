@@ -71,6 +71,34 @@ pub struct Colors {
 
 const BLUE: Rgb = Rgb(0x2b, 0x57, 0x9a);
 
+/// Opaque surfaces for the classic ribbon's overflow controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClassicColors {
+    pub strip_scroll: Rgb,
+    pub body_scroll: Rgb,
+    pub flyout: Rgb,
+    pub flyout_border: Rgb,
+    pub opener_text: Rgb,
+    pub chevron: Rgb,
+}
+
+impl ClassicColors {
+    pub(super) fn resolve(mode: Mode, colors: Colors) -> Self {
+        Self {
+            // The dark tab strip itself is darker than its opaque scroll buttons.
+            strip_scroll: colors.body,
+            body_scroll: colors.body,
+            flyout: colors.body,
+            flyout_border: match mode {
+                Mode::Light => Rgb(0xd1, 0xd1, 0xd1),
+                Mode::Dark => Rgb(0x55, 0x55, 0x55),
+            },
+            opener_text: colors.primary_text,
+            chevron: colors.secondary_text,
+        }
+    }
+}
+
 const LIGHT: Colors = Colors {
     surround: Rgb::WHITE,
     tab_strip: Rgb::WHITE,
@@ -114,6 +142,17 @@ const DARK: Colors = Colors {
 };
 
 impl Colors {
+    /// An open group uses the pressed surface even after the pointer leaves.
+    pub fn opener_fill(&self, state: ButtonState) -> Rgb {
+        if state.pressed || state.checked {
+            self.pressed
+        } else if state.hovered {
+            self.hover
+        } else {
+            self.body
+        }
+    }
+
     pub(super) fn resolve(settings: Office2024) -> Self {
         let mut colors = match settings.mode {
             Mode::Light => LIGHT,
