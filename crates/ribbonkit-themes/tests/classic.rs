@@ -138,6 +138,7 @@ fn exact_thresholds_include_each_margin_once_and_repack_four_commands() {
         let mut host = Host::default();
         let plan = m.measure_classic(&s, &mut host).unwrap();
         let variants = plan.groups()[0].variants();
+        assert_eq!(plan.widths().collect::<Vec<_>>(), widths.map(|w| w + 28.));
         assert_eq!(
             variants.iter().map(|v| v.advance).collect::<Vec<_>>(),
             widths

@@ -20,7 +20,7 @@ Implement [Measure](crates/ribbonkit-themes/src/layout.rs) with the host's text 
 
 Use `theme.metrics().measure_classic(&session, &mut measurer)?` to measure the selected tab's alternatives once. Call `measured.arrange(width, &mut tiers)?` with the full logical width and a reusable `Vec<GroupTier>`. Iterate `layout.groups()` to read the chosen sizes and rectangles. Use `measure_classic_inline` for a host that can resize commands but cannot open a collapsed group. See the [measurement contract](docs/m3.md#measure-once-arrange-many-times) and [consumer tests](crates/ribbonkit-themes/tests/classic.rs).
 
-The GPUI view and showcase still use the fixed layout. Live inline fitting is planned for M3-C.
+The GPUI ribbon automatically fits a selected tab that uses `Resize` or `ResizeThenCollapse`. It uses the width its parent gives it. `Collapse` stays expanded and `ResizeThenCollapse` only resizes until flyouts arrive in M3-F. Existing fixed definitions keep their original layout. See [live fitting](docs/m3.md#gpui-width-and-lifetime-proof) and the [public GPUI tests](crates/ribbonkit-gpui/tests/consumer.rs).
 
 ## Mount the GPUI ribbon
 
@@ -87,7 +87,9 @@ Run the helper once in each new PowerShell session from the repository root. In 
 
 Try the small Bold icon in Favorites, the larger Bold in Font and the launcher beside the Font caption. Compare the Large Format painter with the stacked Cut, Copy and Paste buttons in Clipboard. The View tab's launcher records a click with no command execution. Switching pages preserves the session.
 
-Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. The [M3 plan](docs/m3.md) covers adaptive sizing, collapsed groups, animated scroll buttons for the body and tab headers, and minimization.
+On Home, choose **Adaptive** and resize the window. Click **Width** to cycle through Full, First step, Minimum, Overflow and Auto. Clipboard stacks first, then drops labels where icons are available. **Inspect** takes a snapshot of body viewport and content width, group tiers in authored order (F, I and S for Full, Intermediate and Smallest), tab and body scroll offsets, and click count. Click it again to refresh. Toggle **Adaptive** off to restore the original sample.
+
+Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. The [M3 plan](docs/m3.md) covers collapsed groups, animated scroll buttons for the body and tab headers, and minimization.
 
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
@@ -112,9 +114,9 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon at the minimum window size. Output goes to `artifacts/foundation`. The 32 images cover seven combinations of language, appearance, density and direction at four scales, plus four narrow pointer states at 125%.
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 48 images under `artifacts/foundation` cover seven fixed and four adaptive scenes at four scales, plus four narrow pointer states at 125%. Full and First step use a wider editor so both tiers fit.
 
-On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It closes the test window when finished.
+On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It then switches to Adaptive, checks the changing Clipboard targets and automation identity, and returns to the fixed definition. It closes the test window when finished.
 
 ```powershell
 .\scripts\Use-Workspace.ps1

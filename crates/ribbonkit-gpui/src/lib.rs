@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod accessibility;
+mod fitting;
 mod focus;
 mod input;
 #[cfg(test)]
@@ -12,5 +13,6 @@ mod ribbon;
 mod view;
 mod viewport;
 
+pub use fitting::RibbonFit;
 pub use resources::{OptionsError, RibbonOptions, RibbonResources};
 pub use ribbon::{Ribbon, RibbonDiagnostics, SelectionChanged};

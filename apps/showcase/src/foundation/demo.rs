@@ -2,7 +2,7 @@
 use super::Language;
 use gpui::{Context, Window};
 use ribbonkit_core::{
-    Activation, CommandHost, CommandId, NodeState, RibbonSession, TabId, Target, Update,
+    Activation, CommandHost, CommandId, GroupTier, NodeState, RibbonSession, TabId, Target, Update,
 };
 use ribbonkit_gpui::Ribbon;
 use ribbonkit_themes::{Density, Direction, Mode, Office2024, Rgb, Theme};
@@ -11,6 +11,9 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Setting {
+    Adaptive,
+    Width,
+    Inspect,
     Narrow,
     Language,
     LockHome,
@@ -24,11 +27,49 @@ pub(super) enum Setting {
     TabVisibility,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum PreviewWidth {
+    #[default]
+    Auto,
+    Full,
+    Step,
+    Minimum,
+    Overflow,
+}
+
+impl PreviewWidth {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Full => "Full",
+            Self::Step => "First step",
+            Self::Minimum => "Minimum",
+            Self::Overflow => "Overflow",
+        }
+    }
+
+    pub fn limit(self, ribbon: &Ribbon) -> Option<f32> {
+        let mut widths = ribbon.inline_widths()?;
+        let width = match self {
+            Self::Auto => return None,
+            Self::Full => widths.next()?,
+            Self::Step => widths.nth(1)?,
+            Self::Minimum => widths.next_back()?,
+            Self::Overflow => (widths.next_back()? - 64.).max(1.),
+        };
+        // Include the editor's own border on each side.
+        Some(width.ceil() + 2.)
+    }
+}
+
 pub(super) struct Demo {
     pub theme: Theme,
     pub language: Language,
     pub rtl: bool,
     pub narrow: bool,
+    pub adaptive: bool,
+    pub width: PreviewWidth,
+    pub report: Option<String>,
     pub log: ActionLog,
     settings: Office2024,
     hidden: Option<TabId>,
@@ -44,6 +85,9 @@ impl Default for Demo {
             language: Language::English,
             rtl: false,
             narrow: false,
+            adaptive: false,
+            width: PreviewWidth::Auto,
+            report: None,
             hidden: None,
             bold: "format.bold".into(),
             log: ActionLog::default(),
@@ -66,6 +110,8 @@ impl Demo {
 
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
+            Setting::Adaptive => self.adaptive,
+            Setting::Width | Setting::Inspect => false,
             Setting::Narrow => self.narrow,
             Setting::Language => false,
             Setting::LockHome => {
@@ -118,10 +164,62 @@ impl Demo {
         let next = !self.selected_for(option, ribbon.session());
         let mut update = None;
         let previous = self.settings;
+        self.report = None;
         match option {
+            Setting::Adaptive => {
+                self.adaptive = next;
+                self.width = PreviewWidth::Auto;
+                ribbon.replace_definition(super::mount::editor_definition(next), window, cx);
+                if self
+                    .hidden
+                    .as_ref()
+                    .is_some_and(|id| ribbon.session().definition().tab(id).is_none())
+                {
+                    self.hidden = None;
+                }
+                if next {
+                    update = Some(Update::Enabled(
+                        Target::Command("edit.advanced".into()),
+                        false,
+                    ));
+                }
+            }
+            Setting::Width => {
+                self.narrow = false;
+                self.width = match self.width {
+                    PreviewWidth::Auto => PreviewWidth::Full,
+                    PreviewWidth::Full => PreviewWidth::Step,
+                    PreviewWidth::Step => PreviewWidth::Minimum,
+                    PreviewWidth::Minimum => PreviewWidth::Overflow,
+                    PreviewWidth::Overflow => PreviewWidth::Auto,
+                };
+            }
+            Setting::Inspect => {
+                if let Some(fit) = ribbon.inline_fit() {
+                    let tiers: String = fit
+                        .groups
+                        .iter()
+                        .map(|(_, tier)| match tier {
+                            GroupTier::Full => 'F',
+                            GroupTier::Intermediate => 'I',
+                            GroupTier::Smallest => 'S',
+                            GroupTier::Collapsed => 'C',
+                        })
+                        .collect();
+                    self.report = Some(format!(
+                        "{:.0}/{:.0} px  ·  {tiers}  ·  Pan {:.0}/{:.0}  ·  Clicks {}",
+                        fit.viewport,
+                        fit.extent,
+                        fit.strip_offset,
+                        fit.body_offset,
+                        self.log.clicks
+                    ));
+                }
+            }
             Setting::Language => self.set_language(self.language.next(), ribbon, window, cx),
             Setting::Narrow => {
                 self.narrow = next;
+                self.width = PreviewWidth::Auto;
             }
             Setting::Direction => {
                 self.rtl = next;

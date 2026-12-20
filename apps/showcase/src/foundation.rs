@@ -42,7 +42,7 @@ impl Foundation {
             .when(self.demo.rtl, |r| r.flex_row_reverse())
     }
 
-    fn frame(&self, constrained: bool) -> Div {
+    fn frame(&self, constrained: bool, cx: &gpui::App) -> Div {
         let c = self.demo.theme.colors();
         let m = self.demo.theme.metrics();
         let frame = div()
@@ -69,6 +69,9 @@ impl Foundation {
         frame
             // Leave room for side panels so the resize sweep crosses the body extent.
             .when(constrained, |f| f.mx(px(108.)))
+            .when_some(self.demo.width.limit(self.ribbon.read(cx)), |f, width| {
+                f.w(px(width)).max_w_full().self_center()
+            })
             .when(self.demo.narrow, |f| f.w(px(224.)).self_center())
             .child(self.ribbon.clone())
     }
@@ -80,6 +83,9 @@ impl Showcase {
         let session = self.foundation().session(cx);
         let on = demo.selected_for(option, session);
         let (key, label) = match option {
+            Setting::Adaptive => ("adaptive", "Adaptive".into()),
+            Setting::Width => ("width", format!("Width · {}", demo.width.label())),
+            Setting::Inspect => ("inspect", "Inspect".into()),
             Setting::Narrow => ("narrow", "Narrow".into()),
             Setting::Language => ("language", demo.language.button().to_owned()),
             Setting::LockHome => ("lock-home", "Lock Home".into()),
@@ -99,7 +105,10 @@ impl Showcase {
             .role(Role::Button)
             .aria_label(label.clone())
             .when(
-                !matches!(option, Setting::Language | Setting::TabVisibility),
+                !matches!(
+                    option,
+                    Setting::Language | Setting::TabVisibility | Setting::Width | Setting::Inspect
+                ),
                 |b| b.aria_toggled(toggle(on)),
             )
             .focusable()
@@ -219,7 +228,7 @@ impl Showcase {
             )
             .child(
                 self.foundation()
-                    .frame(self.workload.is_some_and(|w| w.constrained())),
+                    .frame(self.workload.is_some_and(|w| w.constrained()), cx),
             )
             .child(
                 div()
@@ -279,15 +288,39 @@ impl Showcase {
                     .flex_none()
                     .border_t_1()
                     .border_color(p.line)
-                    .pt(px(11.))
-                    .child(swatch("Marker", c.selected_tab_underline))
-                    .child(swatch("Check", c.checked))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(p.muted)
-                            .child(dimensions),
-                    ),
+                    .pt(px(8.))
+                    .child(self.option(Adaptive, p, cx))
+                    .when(!demo.adaptive, |bar| {
+                        bar.child(swatch("Marker", c.selected_tab_underline))
+                            .child(swatch("Check", c.checked))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(dimensions),
+                            )
+                    })
+                    .when(demo.adaptive, |bar| {
+                        if self.foundation().ribbon.read(cx).inline_widths().is_none() {
+                            return bar.child("Select Home for inline sizing");
+                        }
+                        bar.child(self.option(Width, p, cx))
+                            .child(self.option(Inspect, p, cx))
+                            .child(
+                                div()
+                                    .id("fit")
+                                    .accessibility_id("foundation.fit")
+                                    .role(Role::Label)
+                                    .when_some(demo.report.clone(), |label, report| {
+                                        label.aria_value(report)
+                                    })
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(demo.report.clone().unwrap_or_else(|| {
+                                        "Inline sizing · No flyouts yet".into()
+                                    })),
+                            )
+                    }),
             )
     }
 }

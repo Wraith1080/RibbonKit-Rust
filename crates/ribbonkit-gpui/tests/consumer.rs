@@ -164,6 +164,82 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn inline_widths_reuse_measurements_and_retire_old_sizes_on_replacement() {
+    use gpui::{px, size};
+    use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    let group = &mut draft.tabs[0].groups[0];
+    group.reduction = GroupReduction::ResizeThenCollapse;
+    for item in &mut group.items {
+        item.size = ControlSize::Large;
+        item.reduced_sizes = ReducedSizes::Two(ControlSize::Medium, ControlSize::Small);
+    }
+    let def = Arc::new(draft.build().unwrap());
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(def, w, cx));
+    let ribbon = cx.update(|_, a| editor.read(a).ribbon.clone());
+    let (widths, warm) = cx.update(|_, a| {
+        let r = ribbon.read(a);
+        (
+            r.inline_widths().unwrap().collect::<Vec<_>>(),
+            r.diagnostics().unwrap(),
+        )
+    });
+    // The test host has no SVGs. Small still displays text and ties Medium.
+    assert_eq!(widths.len(), 2);
+    assert_eq!(warm.entries, 12); // 2 headers, 1 caption, 3 sizes × 3 occurrences
+    let full = widths[0].ceil();
+    for (width, tier) in [
+        (full, GroupTier::Full),
+        (full - 1., GroupTier::Intermediate),
+        (60., GroupTier::Intermediate),
+        (full, GroupTier::Full),
+    ] {
+        cx.simulate_resize(size(px(width), px(280.)));
+        cx.run_until_parked();
+        cx.update(|_, a| {
+            let r = ribbon.read(a);
+            let fit = r.inline_fit().unwrap();
+            assert_eq!(fit.groups, [("group.font".into(), tier)]);
+            assert_eq!(fit.viewport, width - 28.);
+            assert_eq!(fit.extent > fit.viewport, width == 60.);
+            let stats = r.diagnostics().unwrap();
+            assert_eq!(
+                (stats.requests, stats.misses, stats.projections),
+                (warm.requests, warm.misses, warm.projections)
+            );
+        });
+    }
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            r.set_direction(Direction::Rtl, cx);
+            r.apply(
+                [Update::Enabled(Target::Command("edit.paste".into()), false)],
+                w,
+                cx,
+            )
+            .unwrap();
+            assert_eq!(r.diagnostics().unwrap().requests, warm.requests);
+            r.set_suspended(true, w, cx);
+            assert_eq!(r.inline_fit(), None);
+            r.set_suspended(false, w, cx);
+            r.set_resources(
+                RibbonResources::new("id-ID").text("commands.bold", "Tebal"),
+                w,
+                cx,
+            );
+            let localized = r.diagnostics().unwrap();
+            assert_eq!(localized.misses - warm.misses, warm.entries as u64);
+            assert_eq!(r.inline_fit(), None);
+            r.replace_definition(definition(), w, cx);
+            assert!(r.inline_widths().is_none());
+            assert_eq!(r.inline_fit(), None);
+            assert_eq!(r.diagnostics().unwrap().entries, 6);
+        })
+    });
+}
+
+#[test]
 fn measurements_survive_paint_resize_and_tab_changes_and_prune_on_replacement() {
     let mut app = TestAppContext::single();
     let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));

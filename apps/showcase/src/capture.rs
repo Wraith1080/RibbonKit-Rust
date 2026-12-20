@@ -5,6 +5,7 @@ use std::{path::Path, time::Instant};
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 560;
+const WIDE_EDITOR: u32 = 900;
 
 pub fn run(foundation: bool) {
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
@@ -21,7 +22,8 @@ pub fn run(foundation: bool) {
             };
             // set_scale_factor changes layout and painting but doesn't resize the swap chain.
             // Allocate enough physical pixels for the largest sample, then crop the padding.
-            let width = px((WIDTH * 2 + 8) as f32);
+            let max_width = if foundation { WIDE_EDITOR } else { WIDTH };
+            let width = px((max_width * 2 + 8) as f32);
             let height = px((HEIGHT * 2 + 8) as f32);
             let task = cx.open_window(
                 WindowOptions {
@@ -60,7 +62,7 @@ pub fn run(foundation: bool) {
                         .update(cx, |_, window, _| {
                             let viewport = window.viewport_size();
                             let scale = window.scale_factor();
-                            viewport.width * scale >= px((WIDTH * 2) as f32)
+                            viewport.width * scale >= px((max_width * 2) as f32)
                                 && viewport.height * scale >= px((HEIGHT * 2) as f32)
                         })
                         .expect("check render target")
@@ -100,6 +102,10 @@ pub fn run(foundation: bool) {
                             (Page::Foundation, "arabic-rtl"),
                             (Page::Foundation, "hebrew-rtl"),
                             (Page::Foundation, "mixed-ltr"),
+                            (Page::Foundation, "light-inline-full"),
+                            (Page::Foundation, "light-inline-step"),
+                            (Page::Foundation, "light-inline-ltr"),
+                            (Page::Foundation, "dark-touch-inline-rtl"),
                         ]
                     } else {
                         &[
@@ -109,8 +115,14 @@ pub fn run(foundation: bool) {
                         ]
                     };
                     for &(page, name) in scenes {
+                        let scene_width = match name {
+                            "light-inline-full" | "light-inline-step" => WIDE_EDITOR,
+                            _ => scene_width,
+                        };
                         handle
                             .update(cx, |this, window, cx| {
+                                this.preview =
+                                    Some(size(px(scene_width as f32), px(scene_height as f32)));
                                 this.page = page;
                                 this.rtl = page == Page::Type;
                                 this.dark = page == Page::Window || name.starts_with("dark-");
@@ -153,7 +165,47 @@ pub fn run(foundation: bool) {
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
-                        if foundation {
+                        if name.contains("-inline-") {
+                            // Painter, Cut, Copy and Paste in the very same draw as the
+                            // tier check. Catch a stale subtree even if the fit is right.
+                            let icons = match name {
+                                "light-inline-full" => {
+                                    [(490, 208), (558, 208), (603, 208), (650, 208)]
+                                }
+                                "light-inline-step" => {
+                                    [(486, 200), (486, 222), (486, 244), (597, 200)]
+                                }
+                                "light-inline-ltr" => {
+                                    [(468, 198), (468, 222), (468, 246), (496, 198)]
+                                }
+                                "dark-touch-inline-rtl" => {
+                                    [(478, 217), (478, 263), (478, 309), (430, 217)]
+                                }
+                                _ => unreachable!(),
+                            };
+                            verify_icons(&scene, percent, name, icons);
+                            handle
+                                .update(cx, |this, _, cx| {
+                                    let ribbon = this.foundation().ribbon();
+                                    let fit = ribbon.read(cx).inline_fit().expect("adaptive frame");
+                                    println!("{fit:?}");
+                                    assert_eq!(fit.groups.len(), 4);
+                                    use ribbonkit_core::GroupTier;
+                                    let expected = match name {
+                                        "light-inline-full" => GroupTier::Full,
+                                        "light-inline-step" => GroupTier::Intermediate,
+                                        _ => GroupTier::Smallest,
+                                    };
+                                    assert_eq!(fit.groups[2].1, expected);
+                                    assert_eq!(fit.groups[0].1, GroupTier::Full);
+                                    assert_eq!(fit.groups[3].1, GroupTier::Full);
+                                    assert!(
+                                        fit.groups.iter().all(|(_, tier)| *tier
+                                            != ribbonkit_core::GroupTier::Collapsed)
+                                    );
+                                })
+                                .expect("inspect first adaptive frame");
+                        } else if foundation {
                             verify_foundation(&scene, percent, name);
                         }
                         println!("{name} {percent}% {w}x{h}");
@@ -348,15 +400,7 @@ fn verify_foundation(scene: &image::RgbaImage, scale: u32, name: &str) {
         (y - 4..=y + 4).any(|y| at(x, y) == marker),
         "ribbon marker in {name} at {scale}%"
     );
-    for (x, y) in icons {
-        let ink = (x - 7..=x + 7).any(|x| {
-            (y - 7..=y + 7).any(|y| {
-                let red = at(x, y)[0];
-                if dark { red > 160 } else { red < 120 }
-            })
-        });
-        assert!(ink, "missing icon near {x},{y} at {scale}%");
-    }
+    verify_icons(scene, scale, name, icons);
     if dark && touch {
         for x in [561, 646] {
             assert_eq!(at(x, 250), [0x23, 0x3f, 0x59, 255], "checked at {scale}%");
@@ -375,5 +419,18 @@ fn verify_foundation(scene: &image::RgbaImage, scale: u32, name: &str) {
             b.saturating_sub(r) > 50
         });
         assert!(ring, "keyboard contour at {scale}%");
+    }
+}
+
+fn verify_icons(scene: &image::RgbaImage, scale: u32, name: &str, icons: [(u32, u32); 4]) {
+    let dark = name.starts_with("dark-");
+    for (x, y) in icons {
+        let ink = ((x - 7) * scale / 100..=(x + 7) * scale / 100).any(|x| {
+            ((y - 7) * scale / 100..=(y + 7) * scale / 100).any(|y| {
+                let red = scene.get_pixel(x, y)[0];
+                if dark { red > 160 } else { red < 120 }
+            })
+        });
+        assert!(ink, "missing icon in {name} near {x},{y} at {scale}%");
     }
 }

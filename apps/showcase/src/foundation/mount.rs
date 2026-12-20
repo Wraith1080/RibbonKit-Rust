@@ -5,7 +5,8 @@ use super::{Demo, Foundation, Setting};
 use crate::{Page, Showcase, editor};
 use gpui::{App, AssetSource, Context, SharedString, Window, prelude::*};
 use ribbonkit_core::{
-    Command, CommandKind, ControlSize, Group, GroupLayout, Launcher, Placement, RibbonSession,
+    Command, CommandKind, ControlSize, Group, GroupLayout, GroupReduction, Launcher, Placement,
+    ReducedSizes, RibbonDefinition, RibbonSession, Tab,
 };
 use ribbonkit_gpui::{Ribbon, RibbonOptions, SelectionChanged};
 use std::borrow::Cow;
@@ -39,7 +40,7 @@ impl AssetSource for Assets {
     }
 }
 
-fn editor_session() -> RibbonSession {
+pub(super) fn editor_definition(adaptive: bool) -> RibbonDefinition {
     let mut draft = editor::editor();
     let home = &mut draft.tabs[0];
     home.groups[0].launcher.as_mut().unwrap().visible = true;
@@ -80,11 +81,63 @@ fn editor_session() -> RibbonSession {
         draft.commands.push(command);
     }
     home.groups.push(editing);
+    if adaptive {
+        let [font, favorites, clipboard, editing] = home.groups.as_mut_slice() else {
+            unreachable!("editor groups")
+        };
+        font.reduction = GroupReduction::Collapse;
+        font.collapsed_icon = Some("bold.svg".into());
+        favorites.layout = GroupLayout::Columns;
+        favorites.reduction = GroupReduction::Resize;
+        clipboard.reduction = GroupReduction::ResizeThenCollapse;
+        clipboard.reduction_priority = Some(10);
+        clipboard.collapsed_icon = Some("paste.svg".into());
+        for item in favorites.items.iter_mut().chain(&mut clipboard.items) {
+            item.size = ControlSize::Large;
+            item.reduced_sizes = ReducedSizes::Two(ControlSize::Medium, ControlSize::Small);
+        }
+        // A mixed stack at the first Favorites step. Bold stays Small on the next.
+        favorites.items[0].reduced_sizes = ReducedSizes::One(ControlSize::Small);
+        // Keep a wide fixed group. The unresolved Small icon falls back to text.
+        let mut extra = Placement::new("editing.advanced", "edit.advanced");
+        extra.size = ControlSize::Small;
+        extra.icon = Some("absent.svg".into());
+        editing.items.push(extra);
+        draft.commands.push(Command::new(
+            "edit.advanced",
+            "Advanced find",
+            CommandKind::Action,
+        ));
+    }
     let mut more = Launcher::new("view.launcher", "View options");
     more.visible = true;
     let mut group = Group::new("group.view", "View");
     group.launcher = Some(more);
     draft.tabs[1].groups.push(group);
+    if adaptive {
+        // Reuse the editor's actual commands on the extra tabs.
+        for (key, label, source) in [
+            ("insert", "Insert", 2),
+            ("layout", "Page layout", 1),
+            ("references", "References", 3),
+            ("review", "Review", 3),
+            ("tools", "Document tools", 2),
+            ("format", "Formatting", 0),
+            ("help", "Help", 3),
+        ] {
+            let mut tab = Tab::new(format!("tab.{key}"), label);
+            let original = &draft.tabs[0].groups[source];
+            let mut group = Group::new(format!("group.{key}"), &original.label.fallback);
+            group.layout = original.layout;
+            group.items = original.items.clone();
+            for item in &mut group.items {
+                item.id = format!("{key}.{}", item.id).into();
+            }
+            group.label.localization_key = Some(original.id.to_string());
+            tab.groups.push(group);
+            draft.tabs.push(tab);
+        }
+    }
     // Preserve the fixture's explicit keys. This host uses stable IDs as
     // catalog keys for labels that have no assigned key yet.
     for command in &mut draft.commands {
@@ -96,13 +149,16 @@ fn editor_session() -> RibbonSession {
     for tab in &mut draft.tabs {
         tab.label.localization_key = Some(tab.id.to_string());
         for group in &mut tab.groups {
-            group.label.localization_key = Some(group.id.to_string());
+            group
+                .label
+                .localization_key
+                .get_or_insert_with(|| group.id.to_string());
             if let Some(launcher) = &mut group.launcher {
                 launcher.label.localization_key = Some(launcher.id.to_string());
             }
         }
     }
-    RibbonSession::new(draft.build().expect("valid editor fixture"))
+    draft.build().expect("valid editor fixture")
 }
 
 impl Showcase {
@@ -137,13 +193,14 @@ impl Showcase {
         let host = cx.weak_entity();
         let ribbon = cx.new(|cx| {
             Ribbon::new(
-                editor_session(),
+                RibbonSession::new(editor_definition(false)),
                 options,
                 window,
                 cx,
                 move |activation, _, app| {
                     let _ = host.update(app, |this, cx| {
                         let f = this.foundation_mut();
+                        f.demo.report = None;
                         f.demo.log.deliver(activation, f.ribbon.read(cx).session());
                         cx.notify();
                     });
@@ -159,6 +216,7 @@ impl Showcase {
             .detach();
         }
         cx.subscribe(&ribbon, |this, _, _: &SelectionChanged, cx| {
+            this.foundation_mut().demo.report = None;
             if let Some(probe) = &mut this.probe {
                 probe.selections += 1;
             }
@@ -217,6 +275,7 @@ impl Foundation {
         self.ribbon
             .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
         for (option, expected) in [
+            (Setting::Adaptive, scene.contains("-inline-")),
             (Setting::Touch, touch),
             (Setting::Direction, scene.ends_with("-rtl")),
             (Setting::Check, dark),
@@ -227,6 +286,14 @@ impl Foundation {
             if selected != expected {
                 self.toggle(option, window, cx);
             }
+        }
+        if self.demo.adaptive {
+            use super::demo::PreviewWidth;
+            self.demo.width = match scene {
+                "light-inline-full" => PreviewWidth::Full,
+                "light-inline-step" => PreviewWidth::Step,
+                _ => PreviewWidth::Minimum,
+            };
         }
         if touch && !dark {
             let ribbon = &self.ribbon;

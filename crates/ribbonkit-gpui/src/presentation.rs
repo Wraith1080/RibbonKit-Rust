@@ -1,10 +1,12 @@
 //! Resolve only the visible projection. Keep the current plan across host redraws.
-use crate::{RibbonDiagnostics, RibbonOptions, resources::Icons};
+use crate::{RibbonDiagnostics, RibbonOptions, fitting::Inline, resources::Icons};
 use gpui::{SharedString, TextStyle, TruncateFrom, Window, WindowTextSystem, px};
-use ribbonkit_core::{Label, Placement, PlacementRef, RibbonSession, Target};
+use ribbonkit_core::{
+    ControlSize, GroupReduction, GroupTier, Label, Placement, PlacementRef, RibbonSession, Target,
+};
 use ribbonkit_themes::{
     Font, Size,
-    layout::{Measure, RibbonLayout, TextRequest},
+    layout::{Measure, RibbonLayout, TextRequest, TextRole},
 };
 use std::collections::HashMap;
 
@@ -12,14 +14,34 @@ pub(super) struct Node {
     pub id: SharedString,
     pub element: SharedString,
     pub name: SharedString,
+    label: SharedString,
+    pub face: Face,
+    alternatives: Vec<Face>,
+}
+
+pub(super) struct Face {
+    size: Option<ControlSize>,
     pub display: SharedString,
     pub line_height: f32,
     pub wrapped: bool,
     pub icon: Option<SharedString>,
 }
 
-// A single current variant per measured occurrence. All theme-dependent text
-// inputs arrive as a font and a wrap budget. Never key this by viewport width.
+impl Node {
+    // Keep stable names and bindings outside the size-specific display data.
+    pub fn select(&mut self, size: ControlSize) {
+        if self.face.size != Some(size) {
+            let other = self
+                .alternatives
+                .iter_mut()
+                .find(|f| f.size == Some(size))
+                .expect("selected size was measured");
+            std::mem::swap(&mut self.face, other);
+        }
+    }
+}
+
+// One current measurement per occurrence and role, independent of viewport width.
 struct Measurement {
     text: SharedString,
     font: Font,
@@ -32,7 +54,7 @@ struct Measurement {
 
 #[derive(Default)]
 pub(super) struct TextCache {
-    entries: HashMap<Target, Measurement>,
+    entries: HashMap<(Target, TextRole), Measurement>,
     pub stats: Option<RibbonDiagnostics>,
 }
 
@@ -47,12 +69,28 @@ impl TextCache {
         self.entries.clear();
     }
     pub fn prune(&mut self, session: &RibbonSession) {
-        self.entries.retain(|key, _| session.state(key).is_ok());
+        self.entries.retain(|(key, role), _| {
+            if let (Target::Placement(id), TextRole::Command(size)) = (key, role) {
+                return session.definition().resolve(id).is_some_and(|route| {
+                    let PlacementRef::Item(item) = route.placement else {
+                        return false;
+                    };
+                    route
+                        .group
+                        .reduction
+                        .tiers()
+                        .iter()
+                        .any(|&tier| tier != GroupTier::Collapsed && item.size_for(tier) == *size)
+                });
+            }
+            session.state(key).is_ok()
+        });
     }
 }
 
 pub(super) struct Presentation {
     pub layout: RibbonLayout,
+    pub inline: Option<Box<Inline>>,
     pub scale: f32,
     pub nodes: HashMap<Target, Node>,
     pub panel: Option<SharedString>,
@@ -75,11 +113,32 @@ impl Presentation {
             nodes: HashMap::new(),
             cache,
         };
-        let layout = options
-            .theme
-            .metrics()
-            .layout(session, &mut measurer)
-            .expect("finite GPUI text extents");
+        let metrics = options.theme.metrics();
+        let adaptive = session
+            .selected_tab()
+            .and_then(|id| session.definition().tab(id))
+            .is_some_and(|tab| {
+                tab.groups.iter().any(|group| {
+                    matches!(
+                        group.reduction,
+                        GroupReduction::Resize | GroupReduction::ResizeThenCollapse
+                    )
+                })
+            });
+        let (layout, inline) = if adaptive {
+            let plan = metrics
+                .measure_classic_inline(session, &mut measurer)
+                .expect("finite GPUI text extents");
+            let (layout, inline) = Inline::new(plan, &mut measurer.nodes);
+            (layout, Some(Box::new(inline)))
+        } else {
+            (
+                metrics
+                    .layout(session, &mut measurer)
+                    .expect("finite GPUI text extents"),
+                None,
+            )
+        };
         let panel = session
             .selected_tab()
             .map(|tab| options.ids.node("panel", tab.as_str()));
@@ -93,7 +152,7 @@ impl Presentation {
                 .chain(group.launcher.iter().map(|launcher| &launcher.id))
             {
                 let target = Target::Placement(id.clone());
-                // Icon-only buttons and launchers have names but no text measurement.
+                // Launchers have names but no text measurement.
                 if !measurer.nodes.contains_key(&target) {
                     let route = session.definition().resolve(id).unwrap();
                     let label = match route.placement {
@@ -111,6 +170,7 @@ impl Presentation {
         }
         Self {
             layout,
+            inline,
             scale: window.scale_factor(),
             nodes: measurer.nodes,
             panel,
@@ -132,14 +192,12 @@ impl Measurer<'_> {
     fn insert(&mut self, target: &Target, label: &Label) {
         let ids = &self.options.ids;
         let mut source = target.clone();
-        let mut icon = None;
         let mut binding = None;
         let id = match target {
             Target::Placement(id) => {
                 let route = self.session.definition().resolve(id).unwrap();
                 if let PlacementRef::Item(item) = route.placement {
                     source = Target::Command(item.command.clone());
-                    icon = self.icons.resolve(item).cloned();
                 }
                 binding = route
                     .command
@@ -169,10 +227,15 @@ impl Measurer<'_> {
                 id,
                 element,
                 name,
-                display,
-                line_height: 0.,
-                wrapped: false,
-                icon,
+                label: display.clone(),
+                face: Face {
+                    size: None,
+                    display,
+                    line_height: 0.,
+                    wrapped: false,
+                    icon: None,
+                },
+                alternatives: Vec::new(),
             },
         );
     }
@@ -180,16 +243,52 @@ impl Measurer<'_> {
 
 impl Measure for Measurer<'_> {
     fn has_icon(&mut self, item: &Placement) -> bool {
-        self.icons.resolve(item).is_some()
+        self.has_icon_for(item, item.size)
+    }
+
+    fn has_icon_for(&mut self, item: &Placement, size: ControlSize) -> bool {
+        // Called once per visible occurrence and size, even for icon-only Small.
+        let key = Target::Placement(item.id.clone());
+        if !self.nodes.contains_key(&key) {
+            let command = self.session.definition().command(&item.command).unwrap();
+            self.insert(&key, &command.label);
+        }
+        let node = self.nodes.get_mut(&key).unwrap();
+        let icon = self.icons.resolve(item, size).cloned();
+        let present = icon.is_some();
+        let face = Face {
+            size: Some(size),
+            icon,
+            display: node.label.clone(),
+            line_height: 0.,
+            wrapped: false,
+        };
+        let old = std::mem::replace(&mut node.face, face);
+        if old.size.is_some() {
+            node.alternatives.push(old);
+        }
+        present
     }
 
     fn text(&mut self, request: TextRequest<'_>) -> Size {
-        self.insert(request.target, request.label);
-        let node = self.nodes.get_mut(request.target).unwrap();
+        let role = match request.target {
+            Target::Tab(_) => TextRole::Header,
+            Target::Group(_) => TextRole::Caption,
+            _ => TextRole::Command(self.nodes[request.target].face.size.unwrap()),
+        };
+        self.text_for(request, role)
+    }
+
+    fn text_for(&mut self, request: TextRequest<'_>, role: TextRole) -> Size {
+        if !matches!(role, TextRole::Command(_)) {
+            self.insert(request.target, request.label);
+        }
+        let node = &mut self.nodes.get_mut(request.target).unwrap().face;
+        let key = (request.target.clone(), role);
         if let Some(stats) = &mut self.cache.stats {
             stats.requests += 1;
         }
-        if let Some(hit) = self.cache.entries.get(request.target)
+        if let Some(hit) = self.cache.entries.get(&key)
             && hit.text == node.display
             && hit.font == request.font
             && hit.wrap == request.wrap
@@ -205,7 +304,7 @@ impl Measure for Measurer<'_> {
         let text = node.display.clone();
         let extent = shape(self.text, node, request);
         self.cache.entries.insert(
-            request.target.clone(),
+            key,
             Measurement {
                 text,
                 font: request.font,
@@ -220,7 +319,7 @@ impl Measure for Measurer<'_> {
     }
 }
 
-fn shape(system: &WindowTextSystem, node: &mut Node, request: TextRequest<'_>) -> Size {
+fn shape(system: &WindowTextSystem, node: &mut Face, request: TextRequest<'_>) -> Size {
     let size = px(request.font.size);
     let style = TextStyle {
         font_family: request.font.family.into(),

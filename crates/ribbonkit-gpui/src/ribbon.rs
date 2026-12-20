@@ -239,6 +239,9 @@ impl Ribbon {
             return;
         }
         self.suspended = value;
+        if value && let Some(inline) = &mut self.view.inline {
+            inline.suspend();
+        }
         self.invalidate_input();
         if value && self.handles.values().any(|h| h.is_focused(window)) {
             self.exit(window, cx);

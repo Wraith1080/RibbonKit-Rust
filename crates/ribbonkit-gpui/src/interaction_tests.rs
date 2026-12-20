@@ -12,6 +12,133 @@ use std::{cell::RefCell, rc::Rc};
 
 gpui::actions!(interaction_tests, [HostShortcut]);
 
+// The window stays fixed. A sibling determines the first mount's allocation.
+struct Split {
+    pair: Entity<Host>,
+    width: f32,
+}
+
+impl Render for Split {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pair = self.pair.read(cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pl(px(27.))
+            .pt(px(13.))
+            .child(
+                div()
+                    .w(px(600.))
+                    .flex()
+                    .overflow_hidden()
+                    .child(div().flex_1().min_w_0().child(pair.ribbons[0].clone()))
+                    .child(div().flex_none().w(px(600. - self.width))),
+            )
+            .child(div().w(px(500.)).child(pair.ribbons[1].clone()))
+    }
+}
+
+#[test]
+fn inline_fitting_tracks_flex_siblings_on_the_first_frame_and_retains_focus() {
+    use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| {
+        let pair = cx.new(|cx| Host::new(w, cx, 2));
+        let mut def = draft();
+        let group = &mut def.tabs[0].groups[0];
+        group.reduction = GroupReduction::ResizeThenCollapse;
+        group.items.pop();
+        for item in &mut group.items {
+            item.size = ControlSize::Large;
+            item.reduced_sizes = ReducedSizes::One(ControlSize::Medium);
+        }
+        let def = std::sync::Arc::new(def.build().unwrap());
+        for r in pair.read(cx).ribbons.clone() {
+            r.update(cx, |r, cx| r.replace_definition(def.clone(), w, cx));
+        }
+        Split { pair, width: 500. }
+    });
+    cx.simulate_accessibility_activation();
+    let (first, other, clicks) = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let pair = host.read(a).pair.read(a);
+        (
+            pair.ribbons[0].clone(),
+            pair.ribbons[1].clone(),
+            pair.clicks.clone(),
+        )
+    });
+    let (wide, narrow, warm) = cx.update(|_, a| {
+        let r = first.read(a);
+        let widths: Vec<_> = r.inline_widths().unwrap().collect();
+        assert_eq!(widths.len(), 2, "{widths:?}");
+        (
+            widths[0].ceil(),
+            widths[0].ceil() - 1.,
+            r.diagnostics().unwrap(),
+        )
+    });
+    let resize = |cx: &mut VisualTestContext, width: f32, tier: GroupTier| {
+        cx.update(|w, a| {
+            host.update(a, |h, cx| {
+                h.width = width;
+                cx.notify();
+            });
+            w.draw(a).clear(a);
+            let r = first.read(a);
+            let fit = r.inline_fit().unwrap();
+            assert_eq!(fit.viewport, width - 28., "{fit:?}");
+            assert_eq!(fit.groups[0].1, tier);
+            assert_eq!(
+                other.read(a).inline_fit().unwrap().groups[0].1,
+                GroupTier::Full
+            );
+            let tree = w.debug_a11y_tree_json().unwrap();
+            assert_eq!(tree.matches("Font options").count(), 2, "{tree}");
+            assert_eq!(tree.matches("Bold").count(), 2);
+            let rect = r.view.layout.groups[0].items[0].target;
+            point(
+                px(27. + rect.start + rect.width / 2.),
+                px(13. + rect.top + rect.height / 2.),
+            )
+        })
+    };
+    let hit = resize(cx, narrow, GroupTier::Intermediate);
+    cx.simulate_click(hit, Default::default());
+    assert_eq!(&*clicks.borrow(), &["0/bold"]);
+    cx.simulate_keystrokes("down");
+    expect(cx, &first, "top");
+    resize(cx, wide, GroupTier::Full);
+    expect(cx, &first, "top");
+    cx.simulate_keystrokes("right");
+    expect(cx, &first, "middle");
+    edge(cx, "space", true, false);
+    let hit = resize(cx, narrow, GroupTier::Intermediate);
+    edge(cx, "space", false, false);
+    assert_eq!(clicks.borrow().len(), 1);
+    cx.simulate_mouse_down(hit, MouseButton::Left, Default::default());
+    for _ in 0..4 {
+        resize(cx, wide, GroupTier::Full);
+        resize(cx, narrow, GroupTier::Intermediate);
+    }
+    cx.simulate_mouse_up(hit, MouseButton::Left, Default::default());
+    assert_eq!(clicks.borrow().len(), 1);
+    expect(cx, &first, "bold");
+    let stable = cx.update(|_, a| first.read(a).diagnostics().unwrap());
+    assert_eq!(
+        (
+            stable.projections,
+            stable.requests,
+            stable.misses,
+            stable.handles
+        ),
+        (warm.projections, warm.requests, warm.misses, warm.handles)
+    );
+    cx.run_until_parked();
+    cx.update(|_, a| assert_eq!(first.read(a).diagnostics().unwrap(), stable));
+}
+
 fn draft() -> RibbonDraft {
     let mut home = Tab::new("home", "Home");
     let mut group = Group::new("font", "Font");
@@ -243,7 +370,7 @@ fn localized_names_and_truncated_labels_preserve_identity_and_focus_until_rebind
             assert_eq!(label.id, id);
             assert_eq!(label.element, provider);
             assert_eq!(label.name.as_ref(), full);
-            assert!(label.display.ends_with('…'), "{}", label.display);
+            assert!(label.face.display.ends_with('…'), "{}", label.face.display);
             assert_eq!(
                 r.view.nodes[&target("more")].name.as_ref(),
                 "Opsi fon lainnya"

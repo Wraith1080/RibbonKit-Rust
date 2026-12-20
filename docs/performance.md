@@ -385,6 +385,45 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 2 -RunName m3b-controls-02
 ```
 
+## M3-C fixed ribbon check
+
+On 20 December 2026 the [M3-C worktree](m3.md#m3-c-verification) based on `15a09f6` ran on the ThinkPad P14s Gen 6 with Windows 11 build 26300, AC, 125%, Rust 1.100.1 x64 MSVC and GPUI 0.3.0. All processes used hardware Intel(R) Graphics, driver 32.0.101.8804. The sampler checked SHA-256 and rejected software rendering or a mismatched adapter. No builds or captures ran during sampling. These workloads use the default fixed definition. M3-C tests exercise adaptive layout but do not time its performance. The adaptive workloads remain in [M3-I](m3.md#intel-performance-review).
+
+Idle and Foundations idle each recorded zero root renders over six seconds. Foundations recorded zero ribbon renders, notifications, projections, intrinsic requests and arrangements, with 15 entries and 13 handles. CPU was 0.058% and 0.039% respectively. Working set / private memory was 90.2 / 62.5 MiB and 96.6 / 68.4 MiB.
+
+Three fresh release processes per workload produced these medians. Max is the longest root callback interval observed. See [measurement method](#measurement-method) for timing and CPU limits.
+
+| Fixed workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | 157.38 | 0.547 | 100.2 | 72.0 | 360 / 360 | 16.66 | 17.28 | 18.43 | 34.76 |
+| Ribbon resize | 158.56 | 2.968 | 104.5 | 76.3 | 766 / 766 | 7.55 | 11.31 | 16.45 | 18.19 |
+
+Active P95 was 17.25, 17.28 and 17.28 ms. There were 360, 360 and 359 transitions with 180 clicks and executions each. Median handler and issue-to-render P95 were 86.1 and 276.0 µs. The third process finished on View with three handles. The first two finished on Home with 13. Resize P95 was 11.46, 11.31 and 11.14 ms. Every sweep crossed the clipping threshold, requested no text, rebuilt no projections and restored width 1000 with 15 entries and 13 handles.
+
+**Same-process recovery.** After all five active/resize pairs, the ribbon returned to width 1000 without clipping, 16 entries and 13 handles. The only text cache miss was in the first active phase. Private memory started at 76.9 MiB and measured 75.2, 74.0, 73.3, 73.3 and 73.9 MiB after five seconds of recovery per pair. Active P95 ranged from 17.18 to 17.39 ms and resize P95 from 10.77 to 11.67 ms. The fifth active P99 rose to 34.25 ms after four cycles at 18.35–19.12 ms. The maximum over all five cycles was 35.88 ms. Keep tracking the occasional longer intervals.
+
+To reproduce the standalone and retention samples, use fresh run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$ErrorActionPreference = 'Stop'
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='CDFE4B6A5FB448ECBE4CFE42E87536E164EA7B81DF64B185E12929DD3E7A8A87' }
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -RunName m3c-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 3 -RunName m3c-controls-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3c-retention-01
+```
+
+**Matched resize follow-up.** The standalone median exceeded the historical 10.26 ms M2-G P95 by 1.05 ms (10.2%). Repeated the [isolated comparison](#reproduce-the-comparison) in `artifacts/m3c-fixed-comparison` with the preserved [M2-G executable](m3.md#m3-a-verification) as `m2` and this ordinary release as `m3`. Each pass used the same path, checked the expected hash for each binary and ran only `-Workload ribbon-resize`. The order was M2/M3, M3/M2 and M2/M3. Each process swept both clipping states without any intrinsic requests or projection rebuilds. All restored width 1000, 15 entries and 13 handles.
+
+| Build | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| M2-G | 156.99 | 3.105 | 104.6 | 76.2 | 772 / 772 | 7.53 | 11.14 | 16.70 | 25.37 |
+| M3-C | 155.50 | 3.281 | 104.5 | 76.2 | 765 / 765 | 7.60 | 10.60 | 16.54 | 17.48 |
+
+M2-G P95 was 10.95, 11.14 and 11.32 ms. M3-C recorded 11.52, 10.60 and 10.46 ms. Matched median P95 was 0.54 ms lower in M3-C and CPU was 0.176 percentage points higher. Recovery private memory was 74.3 MiB at the median in both builds. The apparent resize slowdown did not repeat in the paired comparison. The spread and small sample warrant another CPU and resize comparison in M3-I. No timed interval exceeded 50 ms. These callback intervals cannot establish displayed frame times.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

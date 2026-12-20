@@ -291,6 +291,79 @@ function Assert-RibbonInput {
     Write-Output 'Header navigation, columns, launcher, Escape, held Space and drag cancellation verified'
 }
 
+function Assert-InlineRibbon {
+    # The fixed sequence ends in Indonesian, Compact LTR, with Home selected.
+    Invoke-FoundationControl adaptive
+    Assert-RibbonSelection tab.home
+    Assert-FoundationState 14 bold.primary $true
+    if ((Find-FoundationNode editing.advanced).Current.IsEnabled -or
+        (Find-FoundationNode editing.advanced).Current.Name -ne 'Cari lanjutan') {
+        throw 'Missing disabled fallback label'
+    }
+    $copyId = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'rk/foundation/placement/clipboard.copy')
+    $copy = Find-FoundationNode clipboard.copy
+    $runtime = $copy.GetRuntimeId() -join '.'
+    foreach ($stage in 'Full', 'Step', 'Minimum', 'Overflow', 'Auto') {
+        Invoke-FoundationControl width
+        Invoke-FoundationControl inspect
+        $fit = (Find-FoundationNode fit).Current.Name
+        Write-Output "Inline $stage $fit"
+        if ($fit -notmatch '^(\d+)/(\d+) px.*(F[FIS][FIS]F)') { throw "Missing inline fit at $stage" }
+        $viewport = [int]$Matches[1]
+        $extent = [int]$Matches[2]
+        $tiers = $Matches[3]
+        if ($stage -eq 'Full' -and $tiers -ne 'FFFF') { throw "Full width did not fit at $viewport" }
+        if ($stage -eq 'Step' -and $tiers -ne 'FFIF') { throw 'Clipboard did not take the first step' }
+        if ($stage -in 'Minimum','Overflow' -and $tiers[2] -ne 'S') { throw 'Expected Smallest Clipboard' }
+        if (($stage -eq 'Overflow') -ne ($extent -gt $viewport + 1)) { throw 'Incorrect residual extent' }
+        if ($window.FindAll([Windows.Automation.TreeScope]::Descendants, $copyId).Count -ne 1 -or
+            ((Find-FoundationNode clipboard.copy).GetRuntimeId() -join '.') -ne $runtime -or
+            $copy.Current.Name -ne 'Salin') { throw 'Copy provider changed across an inline transition' }
+        $paint = (Find-FoundationNode clipboard.paint).Current.BoundingRectangle
+        $cut = (Find-FoundationNode clipboard.cut).Current.BoundingRectangle
+        if ($stage -eq 'Full' -and $cut.Left -le $paint.Left) { throw 'Expected separate Large columns' }
+        if ($stage -in 'Step','Minimum' -and ($cut.Top -le $paint.Top -or $paint.Height -le 0)) {
+            throw "Expected a live Clipboard stack at $stage"
+        }
+        if ($stage -eq 'Minimum') {
+            Send-FoundationClick clipboard.paint
+            Assert-FoundationState 15 clipboard.paint $true
+            Send-ShowcaseKey 40 # Down in the newly stacked column
+            Send-ShowcaseKey 13
+            Assert-FoundationState 16 clipboard.cut $true
+            Invoke-FoundationControl clipboard.copy
+            Assert-FoundationState 17 clipboard.copy $true
+        }
+    }
+    Invoke-FoundationControl direction
+    Invoke-FoundationControl density
+    $full = (Find-FoundationNode editing.select).Current.BoundingRectangle
+    Invoke-FoundationControl narrow
+    Wait-FoundationState 'RTL clipping before focus' {
+        (Find-FoundationNode clipboard.copy).Current.BoundingRectangle.Width -le 0
+    }
+    (Find-FoundationNode clipboard.copy).SetFocus()
+    Wait-FoundationState 'adaptive RTL focus reveals entire Touch target' {
+        $target = (Find-FoundationNode clipboard.copy).Current.BoundingRectangle
+        $root = (Find-FoundationNode root).Current.BoundingRectangle
+        $target.Width -gt 0 -and [Math]::Abs($target.Width - $target.Height) -le 1 -and
+            $target.Left -gt $root.Left -and $target.Right -lt $root.Right
+    }
+    Send-ShowcaseKey 13
+    Assert-FoundationState 18 clipboard.copy $true
+    (Find-FoundationNode editing.select).SetFocus()
+    Wait-FoundationState 'adaptive RTL reveal reaches Editing and clips Bold' {
+        $bounds = (Find-FoundationNode editing.select).Current.BoundingRectangle
+        $full.Width -gt 0 -and [Math]::Abs($bounds.Width - $full.Width) -le 1 -and
+            (Find-FoundationNode bold.primary).Current.BoundingRectangle.Width -le 0
+    }
+    foreach ($setting in 'narrow','density','direction','adaptive') { Invoke-FoundationControl $setting }
+    Assert-FoundationState 18 clipboard.copy $true
+    Assert-RibbonSelection tab.home
+    Write-Output 'Inline widths, provider identity, pointer, keyboard, RTL reveal and fixed restoration verified'
+}
+
 function Test-FoundationInput {
     Invoke-FoundationControl Foundations
     $extraClicks = 0
@@ -385,6 +458,7 @@ function Test-FoundationInput {
     Assert-FoundationState 14 bold.primary $true
     Assert-RibbonSelection tab.home
     Write-Output 'Page switch retained the ribbon session and activation log'
+    Assert-InlineRibbon
 }
 
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"

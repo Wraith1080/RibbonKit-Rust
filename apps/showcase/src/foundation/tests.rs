@@ -39,6 +39,55 @@ fn enter(host: &Entity<Showcase>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn adaptive_preview_reuses_the_mount_and_restores_the_fixed_definition() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = open(&mut app);
+    enter(&host, cx);
+    activate(cx, "enter");
+    let ribbon = cx.update(|_, a| host.read(a).foundation().ribbon());
+    change(&host, cx, Setting::Adaptive);
+    for setting in [
+        Setting::Width,
+        Setting::Width,
+        Setting::Width,
+        Setting::Narrow,
+        Setting::Inspect,
+    ] {
+        change(&host, cx, setting);
+    }
+    cx.update(|w, a| {
+        let f = host.read(a).foundation();
+        assert_eq!(f.ribbon.entity_id(), ribbon.entity_id());
+        assert_eq!(f.session(a).definition().tabs().len(), 9);
+        assert!(f.demo.report.as_ref().unwrap().contains("Clicks 1"));
+        assert!(
+            !f.session(a)
+                .placement_state(&"editing.advanced".into())
+                .unwrap()
+                .enabled
+        );
+        let fit = ribbon.read(a).inline_fit().unwrap();
+        assert!(fit.viewport < fit.extent);
+        assert!(
+            fit.groups
+                .iter()
+                .all(|(_, tier)| *tier != ribbonkit_core::GroupTier::Collapsed)
+        );
+        ribbon.update(a, |r, cx| r.select_tab("tab.help".into(), w, cx).unwrap());
+    });
+    change(&host, cx, Setting::TabVisibility);
+    change(&host, cx, Setting::Adaptive);
+    cx.update(|_, a| {
+        let f = host.read(a).foundation();
+        assert_eq!(f.session(a).definition().tabs().len(), 2);
+        assert_eq!(f.demo.bold(f.session(a)).checked, Some(true));
+        assert_eq!(f.demo.tab_action(f.session(a)), "Hide Home");
+        assert_eq!(f.counts(), (1, 1));
+        assert_eq!(ribbon.read(a).inline_fit(), None);
+    });
+}
+
+#[test]
 fn shortcuts_mount_once_and_preserve_session_on_return() {
     let mut app = TestAppContext::single();
     let (host, cx) = open(&mut app);

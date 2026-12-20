@@ -1,5 +1,5 @@
 use gpui::{App, FocusHandle, SharedString};
-use ribbonkit_core::{Label, Placement, Target};
+use ribbonkit_core::{ControlSize, Label, Placement, Target};
 use ribbonkit_themes::{Direction, Office2024, Theme};
 use std::{collections::HashMap, fmt, fmt::Write};
 
@@ -109,8 +109,8 @@ impl RibbonResources {
 pub(super) struct Icons(HashMap<String, SharedString>);
 
 impl Icons {
-    pub fn resolve(&self, item: &Placement) -> Option<&SharedString> {
-        item.icon_for(item.size)
+    pub fn resolve(&self, item: &Placement, size: ControlSize) -> Option<&SharedString> {
+        item.icon_for(size)
             .and_then(|key| self.0.get(key))
             .or_else(|| item.icon.as_ref().and_then(|key| self.0.get(key)))
     }
@@ -222,6 +222,28 @@ fn escape(segment: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_size_resolves_usable_assets_without_changing_the_placement() {
+        use ControlSize::{Large, Medium, Small};
+        let mut item = Placement::new("item", "edit");
+        item.icon = Some("regular".into());
+        item.large_icon = Some("large".into());
+        let mut icons = Icons(HashMap::from([
+            ("regular".into(), "normal.svg".into()),
+            ("large".into(), "large.svg".into()),
+        ]));
+        assert_eq!(icons.resolve(&item, Large).unwrap().as_ref(), "large.svg");
+        for size in [Medium, Small] {
+            assert_eq!(icons.resolve(&item, size).unwrap().as_ref(), "normal.svg");
+        }
+        icons.0.remove("regular");
+        assert!(icons.resolve(&item, Small).is_none());
+        item.icon = Some("large".into());
+        item.large_icon = Some("missing".into());
+        assert_eq!(icons.resolve(&item, Large).unwrap().as_ref(), "large.svg");
+        assert_eq!(item.size, Large);
+    }
 
     #[test]
     fn segments_are_injective_across_instances_roles_and_unicode() {

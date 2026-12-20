@@ -167,6 +167,18 @@ impl<'a> ClassicLayout<'a> {
 }
 
 impl MeasuredClassic {
+    /// Whole host widths at the useful body thresholds, widest first.
+    /// Header scrolling is independent of the body fit.
+    pub fn widths(&self) -> impl DoubleEndedIterator<Item = f32> + '_ {
+        self.reduction.extents().map(|width| {
+            if self.base.headers.is_empty() {
+                0.
+            } else {
+                self.metrics.body_size(Size::new(width, 0.)).width
+            }
+        })
+    }
+
     pub fn groups(&self) -> &[GroupVariants] {
         &self.groups
     }

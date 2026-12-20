@@ -32,6 +32,7 @@ impl Ribbon {
     }
 
     fn label(&self, node: &Node, rect: Rect, parent: Rect, font: Font) -> Div {
+        let node = &node.face;
         self.place(rect, parent)
             .flex()
             .flex_col()
@@ -225,7 +226,7 @@ impl Ribbon {
         leaf.button = leaf
             .button
             .child(self.chrome(&key, item.chrome, item.target, m.control_radius))
-            .when_some(item.icon.zip(node.icon.as_ref()), |b, (rect, path)| {
+            .when_some(item.icon.zip(node.face.icon.as_ref()), |b, (rect, path)| {
                 b.child(
                     self.place(rect, item.target).child(
                         svg().path(path.clone()).size_full().text_color(ink(self
@@ -423,14 +424,28 @@ impl Render for Ribbon {
         } else {
             None
         };
+        if self.view.inline.is_some() {
+            return crate::fitting::FittedRibbon {
+                ribbon: cx.weak_entity(),
+                height: px(self.view.layout.height()),
+                focused,
+            }
+            .into_any_element();
+        }
+        self.tree(focused.as_ref(), cx).into_any_element()
+    }
+}
+
+impl Ribbon {
+    pub(super) fn tree(&mut self, focused: Option<&Target>, cx: &Context<Self>) -> Control {
         let options = &self.options;
         let layout = &self.view.layout;
         let colors = options.theme.colors();
         let parent = Rect::new(0., 0., layout.strip.width, layout.strip.height);
         let frame = options.theme.metrics().frame(layout, layout.strip.width);
-        let header =
-            self.header_anchor
-                .update(focused.as_ref(), self.session.selected_tab(), &self.strip);
+        let header = self
+            .header_anchor
+            .update(focused, self.session.selected_tab(), &self.strip);
         let reveal = layout
             .headers
             .iter()
@@ -515,7 +530,7 @@ impl Render for Ribbon {
             })
             .child(strip)
             .when_some(self.view.panel.as_ref(), |root, id| {
-                root.child(self.panel(id, focused.as_ref(), cx))
+                root.child(self.panel(id, focused, cx))
             });
         let mut root = Control::new(root, true);
         root.language = options.resources.language();

@@ -58,6 +58,7 @@ struct State {
     bounds: Bounds<Pixels>,
     offset: f32,
     width: f32,
+    extent: f32,
     limit: f32,
     reveal: Option<(Target, Rect)>,
     clip: accesskit::Rect,
@@ -66,6 +67,7 @@ struct State {
 
 impl State {
     fn arrange(&mut self, width: f32, extent: f32, reveal: Option<(Target, Rect)>) {
+        self.extent = extent;
         self.limit = (extent - width).max(0.);
         // Don't undo an intentional wheel scroll on the next hover or redraw.
         if (self.width != width || self.reveal != reveal)
@@ -94,7 +96,14 @@ impl State {
 }
 
 impl Scroll {
-    #[cfg(test)]
+    pub fn width(&self) -> f32 {
+        self.0.borrow().width
+    }
+
+    pub fn extent(&self) -> f32 {
+        self.0.borrow().extent
+    }
+
     pub fn offset(&self) -> f32 {
         self.0.borrow().offset
     }

@@ -211,6 +211,12 @@ impl ReductionPlan {
         })
     }
 
+    /// Unclipped row extents in reduction order, starting at Full.
+    /// Rounding to logical pixels can coalesce adjacent breakpoints.
+    pub fn extents(&self) -> impl DoubleEndedIterator<Item = f32> + '_ {
+        self.breakpoints.iter().map(|point| point.extent as f32)
+    }
+
     /// Find the first fitting prefix in logarithmic time without allocating.
     /// Zero is legal. Positive infinity always selects Full.
     pub fn fit(&self, available: f32) -> Result<Fit<'_>, ReductionError> {
