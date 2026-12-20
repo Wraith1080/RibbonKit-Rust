@@ -16,3 +16,4 @@ mod viewport;
 pub use fitting::RibbonFit;
 pub use resources::{OptionsError, RibbonOptions, RibbonResources, ScrollAction};
 pub use ribbon::{Ribbon, RibbonDiagnostics, SelectionChanged};
+pub use viewport::{ScrollPosition, ScrollState};

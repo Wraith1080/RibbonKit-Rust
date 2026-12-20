@@ -6,7 +6,7 @@
 
 **[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**[M3-D](m3.md#m3-d-verification) is ready for owner review.** Try **Ctrl+5 → Adaptive → Narrow**. Natural tab headers and the fitted body now scroll independently with hold repeat and accessible reveal. The [Intel probes](performance.md#m3-d-fixed-ribbon-check) retain the default fixed sample. The [remaining M3 slices](m3.md#implementation-sequence) cover [motion](#m3-scrolling-and-animation), collapsed group flyouts, minimization and [Intel verification](m3.md#intel-performance-review).
+**[M3-E](m3.md#m3-e-verification) is ready for owner review.** Try **Ctrl+5 → Adaptive → Narrow**. Reverse a scroll while moving, then compare **Reduce motion**. The [Intel probes](performance.md#m3-e-scroll-motion) exercise both rows and retain the fixed regression samples. [M3-F](m3.md#implementation-sequence) adds collapsed groups and flyouts. Minimization, tab and body motion and the matched Intel review follow.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -56,7 +56,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 
 ### M3 scrolling and animation
 
-[M3-D](m3.md#independent-scrollers) gives the tab strip and ribbon body independent start and end buttons. A direction appears only while more content is reachable. Press and hold, RTL, wheel and horizontal pan use the same logical limits. M3-E will animate discrete steps and retarget repeated input from the displayed position. Keep direct panning, keyboard and automation reveal immediate. Respect reduced motion and stop requesting frames at rest.
+[M3-D](m3.md#independent-scrollers) gives the tab strip and ribbon body independent start and end buttons. A direction appears only while more content is reachable. Press and hold, RTL, wheel and horizontal pan use the same logical limits. [M3-E](m3.md#m3-e-implementation) animates discrete steps and redirects repeated input from the displayed position. Direct panning, keyboard and automation reveal remain immediate. Both mounts and applications can opt out of motion.
 
 WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls only the residual extent after the live groups panel has tried its [reduction order](m3.md#pure-fit-contract). [M3-F and M3-G](m3.md#collapsed-groups-and-minimization) add full-size group flyouts and the temporary body of a minimized ribbon. The simplified and QAT overflow menus stay in M5 and M6.
 

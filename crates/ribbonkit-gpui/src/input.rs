@@ -4,7 +4,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Stateful, Subscription, WeakEntity, Window, accesskit::Action,
     prelude::*,
 };
-use ribbonkit_core::{Input, PlacementId, Target};
+use ribbonkit_core::{Input, PlacementId, TabId, Target};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +69,12 @@ impl Route {
     }
 
     fn arm(&self, r: &mut Ribbon, button: Press, window: &mut Window, cx: &mut Context<Ribbon>) {
+        // Freeze the row at the hit-tested position for the duration of the press.
+        if matches!(self.target, Target::Tab(_)) {
+            r.strip.interrupt();
+        } else {
+            r.body.interrupt();
+        }
         let handle = &r.handles[&self.target];
         let owner = window.window_handle();
         r.press = Some(Rc::new(Armed {
@@ -123,11 +129,11 @@ impl Route {
         });
     }
 
-    fn placement(ribbon: &gpui::Entity<Ribbon>, id: PlacementId, cx: &App) -> Self {
+    fn new(ribbon: &gpui::Entity<Ribbon>, target: Target, cx: &App) -> Self {
         Self {
             generation: ribbon.read(cx).generation,
             ribbon: ribbon.downgrade(),
-            target: Target::Placement(id),
+            target,
         }
     }
 
@@ -173,6 +179,16 @@ impl Route {
 }
 
 impl Ribbon {
+    /// Focus and reveal an eligible header without selecting its tab.
+    pub fn focus_tab(
+        ribbon: &gpui::Entity<Self>,
+        id: TabId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        Self::focus_target(ribbon, Target::Tab(id), window, cx)
+    }
+
     /// Focus and reveal an eligible placement on the selected tab.
     /// Returns false for an inactive mount or unavailable placement.
     pub fn focus_placement(
@@ -181,7 +197,16 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let route = Route::placement(ribbon, id, cx);
+        Self::focus_target(ribbon, Target::Placement(id), window, cx)
+    }
+
+    fn focus_target(
+        ribbon: &gpui::Entity<Self>,
+        target: Target,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let route = Route::new(ribbon, target, cx);
         route.request_focus(window, cx);
         let r = ribbon.read(cx);
         route.live(r) && r.handles[&route.target].is_focused(window)
@@ -196,7 +221,7 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        Route::placement(ribbon, id, cx).commit(None, window, cx)
+        Route::new(ribbon, Target::Placement(id), cx).commit(None, window, cx)
     }
 
     /// Disarm without dispatching. Hosts receiving an external interruption

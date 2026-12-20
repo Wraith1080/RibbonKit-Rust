@@ -292,9 +292,11 @@ function Assert-RibbonInput {
 }
 
 function Assert-ScrollPosition([int]$Strip, [int]$Body) {
-    Invoke-FoundationControl inspect
-    $report = (Find-FoundationNode fit).Current.Name
-    if ($report -notmatch "Pan $Strip/$Body\s") { throw "Wrong scroll position $report" }
+    Wait-FoundationState "settled scroll position $Strip/$Body" {
+        Invoke-FoundationControl inspect
+        $report = (Find-FoundationNode fit).Current.Name
+        $report -match "Pan $Strip/$Body\s+\u00b7"
+    }
 }
 
 function Assert-RibbonScrollers {
@@ -330,6 +332,12 @@ function Assert-RibbonScrollers {
     Assert-ScrollPosition 72 0
     Invoke-FoundationControl 'scroll/strip/start'
     Assert-ScrollPosition 0 0
+    Invoke-FoundationControl reduce-motion
+    Invoke-FoundationControl 'scroll/body/end'
+    Assert-ScrollPosition 0 72
+    Invoke-FoundationControl 'scroll/body/start'
+    Assert-ScrollPosition 0 0
+    Invoke-FoundationControl reduce-motion
     $homeTab = Find-FoundationNode tab.home
     $homeTab.SetFocus()
     Start-Sleep -Milliseconds 150

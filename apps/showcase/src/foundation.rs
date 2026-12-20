@@ -84,6 +84,7 @@ impl Showcase {
         let on = demo.selected_for(option, session);
         let (key, label) = match option {
             Setting::Adaptive => ("adaptive", "Adaptive".into()),
+            Setting::ReduceMotion => ("reduce-motion", "Reduce motion".into()),
             Setting::Width => ("width", format!("Width · {}", demo.width.label())),
             Setting::Inspect => ("inspect", "Inspect".into()),
             Setting::Narrow => ("narrow", "Narrow".into()),
@@ -221,6 +222,7 @@ impl Showcase {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(self.option(ReduceMotion, p, cx))
                             .child(self.option(LockHome, p, cx))
                             .child(self.option(Language, p, cx))
                             .child(self.option(Direction, p, cx)),

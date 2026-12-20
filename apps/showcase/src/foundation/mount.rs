@@ -224,6 +224,11 @@ impl Showcase {
         })
         .detach();
         self.foundation = Some(Foundation { demo, ribbon });
+        if self.workload == Some(crate::Workload::RibbonScroll) {
+            let f = self.foundation_mut();
+            f.toggle(Setting::Adaptive, window, cx);
+            f.toggle(Setting::Narrow, window, cx);
+        }
     }
 }
 

@@ -69,6 +69,10 @@ pub struct IntervalSummary {
 }
 
 impl Samples {
+    pub fn pause(&mut self) {
+        self.previous = None;
+    }
+
     pub fn record(&mut self, now: Instant) {
         if let Some(previous) = self.previous.replace(now) {
             self.intervals.push(now.duration_since(previous));

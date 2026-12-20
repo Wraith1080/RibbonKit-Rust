@@ -411,6 +411,7 @@ impl Ribbon {
 impl Render for Ribbon {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_scale(window);
+        self.prepare_motion(cx);
         if let Some(stats) = &mut self.cache.stats {
             stats.renders += 1;
             stats.last_render = Some(std::time::Instant::now());

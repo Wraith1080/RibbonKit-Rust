@@ -458,10 +458,71 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload ribbon -Repeat 3 -RunName m3d-active-recheck
 ```
 
+## M3-E scroll motion
+
+On 20 December 2026 the [M3-E worktree](m3.md#m3-e-verification) based on `394f6fd` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, AC, 125%, Rust 1.100.1 x64 MSVC, GPUI 0.3.0. The sampler checked the ordinary executable hash and hardware Intel(R) Graphics. Logs report driver 32.0.101.8804 and `gpu_software=false`. These are standalone checks. The matched M2-G comparison is planned for M3-I.
+
+The new [ribbon-scroll workload](../apps/showcase/src/probe/scroll.rs) opens Adaptive and Narrow on Home. After warm-up it dispatches GPUI mouse down and up at the actual chevrons, advances each row independently to 72, retargets both to 144 and reverses toward 72. A nine-unit pixel pan interrupts the body at its displayed offset. The strip finishes the reversal. Focus then reveals Help and Select all without changing tabs. Reset returns both offsets to zero. Four animated cycles and two immediate cycles take about 6.4 seconds. Input timers do not request frames.
+
+Only the four continuous animated portions contribute callback intervals. The count restarts after each pause. Root and ribbon totals include focus, reset and instant input. CPU includes timed waits. Handler samples cover eight actions per cycle, including the two paired presses. The reversal timing is from the last direction change to the most recent ribbon render entry before the next check. On the immediate path the check precedes the pan. Other redraws could move that timestamp later. See [measurement limits](#measurement-method).
+
+| Scroll run | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Debug | 211.37 | 1.012 | 107.0 | 70.2 | 118 / 118 | 16.68 | 17.76 | 20.08 | 20.08 |
+| Release, median of three | 184.30 | 0.527 | 97.6 | 69.2 | 119 / 119 | 16.69 | 17.76 | 18.55 | 35.14 |
+
+Release P95 was 17.74, 17.76 and 17.84 ms. The first process recorded a 35.14 ms gap. The others peaked at 18.55 and 18.23 ms. Median handler P95 was 83.2 µs. Across 12 animated reversals the final render entry followed the reversal by 165.27–184.19 ms. The six immediate samples took 1.43–17.93 ms to render, with the offset already final during input. In the first trial, reversal started at strip/body 129.33/124.73. At interruption the strip was at 87.11 and the pan left the body at 94.91. The pair settled at 72/94.91.
+
+Each release process requested 87 frames across the four animated cycles and zero during the two immediate cycles. Debug requested 86 and zero respectively. All four processes retained 29 text entries and 20 handles with zero projections, intrinsic requests, misses, command clicks, executions or selection changes. All 24 settled checks of 230 ms saw zero root renders, ribbon renders and motion requests.
+
+### M3-E fixed regression checks
+
+All three idle and three Foundations idle samples recorded zero root renders over six seconds. Foundations also recorded zero child renders, notifications, arrangements, projections or requests. Median CPU, working set and private memory were 0.078%, 98.3 MiB and 70.7 MiB for idle and 0.039%, 96.6 MiB and 68.3 MiB for Foundations.
+
+Each fixed workload ran in three fresh release processes. The table reports medians and the longest observed interval.
+
+| Fixed workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | 226.33 | 1.015 | 98.2 | 69.9 | 360 / 360 | 16.66 | 18.32 | 19.78 | 35.45 |
+| Ribbon resize | 190.74 | 2.829 | 104.2 | 76.0 | 769 / 769 | 7.54 | 11.39 | 16.64 | 18.66 |
+
+Active P95 was 18.32, 19.07 and 17.86 ms, with 360, 357 and 361 transitions. Each completed 180 clicks and executions except the second, which completed 179. Median handler and issue-to-render P95 were 184.1 and 577.1 µs. Resize P95 was 10.76, 11.97 and 11.39 ms. Every sweep crossed the clipping threshold and restored width 1000, 15 entries and 13 handles without rebuilding projections or requesting text. The higher active CPU and 1.13 ms increase over the historical M2-G resize P95 warranted a paired comparison.
+
+**Same-process recovery.** Each cycle restored width 1000 without clipping, 16 entries and 13 handles. Only the first active phase missed the text cache once. Private memory started at 75.4 MiB. The five-second recovery samples were 64.0, 73.2, 73.2, 73.1 and 63.7 MiB. Resize P95 ranged from 9.73 to 11.41 ms.
+
+**Slower active phases.** P95 was 18.15, 34.40, 18.25, 34.04 and 18.71 ms across the five cycles. The second and fourth completed 197 and 260 transitions respectively. The others completed 360 each. The longest interval reached 49.97 ms. On the two slower cycles maximum handler times were 315.7 and 400.1 µs and maximum issue-to-render times were 1.22 and 0.69 ms. This fixed workload makes no scroll requests. The counters do not explain the slower cadence.
+
+Reproduce with fresh run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+.\scripts\Measure-Showcase.ps1 -Profile debug -ExpectedAdapter 'Intel(R) Graphics' -ExpectedHash 'AF239F464642184286053633D32BC4419D26AC8F35A59531D0D4FADDB3640F55' -Workload ribbon-scroll -RunName m3e-debug-01
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='F93DF3427F71E81B20AAC616C262CE7F6E866506DC50D8552DE6FC89DDD5FCD8' }
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-scroll -Repeat 3 -RunName m3e-scroll-01
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -Repeat 3 -RunName m3e-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 3 -RunName m3e-controls-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3e-retention-01
+```
+
+### M3-E paired follow-up
+
+Repeated the [isolated comparison](#reproduce-the-comparison) in ignored `artifacts/m3e-fixed-comparison`. Use the preserved `artifacts/m3a-m2g-9c9bfe2/ribbonkit-showcase.exe` as `m2` with [its recorded SHA-256](m3.md#m3-a-verification), and the ordinary release above as `m3`. Run `-Workload ribbon,ribbon-resize` for each version in the order M2/M3, M3/M2, M2/M3. The sampler verified each hash and hardware adapter at the same executable path. No builds, captures or automation tests ran concurrently.
+
+| Workload | Build | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | M2-G | 176.37 | 0.820 | 98.2 | 70.0 | 360 / 360 | 16.65 | 17.68 | 18.50 | 35.26 |
+| Ribbon | M3-E | 241.91 | 0.605 | 100.3 | 72.2 | 360 / 360 | 16.68 | 17.76 | 18.52 | 19.83 |
+| Ribbon resize | M2-G | 201.00 | 2.789 | 102.8 | 74.6 | 837 / 837 | 6.88 | 10.51 | 16.64 | 18.39 |
+| Ribbon resize | M3-E | 196.30 | 2.668 | 105.1 | 76.5 | 800 / 800 | 7.14 | 10.87 | 16.39 | 19.22 |
+
+The matched median P95 increases were 0.08 ms for active and 0.36 ms for resize, below the [review thresholds](m3.md#intel-performance-review). Active handler and issue-to-render P95 were 135.0 and 460.5 µs on M2-G and 116.2 and 403.8 µs on M3-E. Each active run completed 180 clicks and executions. Each resize restored the full width with 15 entries and 13 handles, zero intrinsic requests and zero projections. The higher standalone active CPU did not persist in this comparison. First callback varied from 137.82 to 262.25 ms in the three M3-E active runs. Keep monitoring startup and longer intervals in M3-I. The slower retention cadence did not recur in these fresh processes. No interval exceeded 50 ms across the M3-E checks.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.
-- After a two-second settling timer, probes count root renders for six seconds. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the initial timestamp. Motion repeats a 900 ms transition. The 400-cell grid travels up to 480 × 880 logical pixels. Resize alternates between widths of 820 and 1000 and can trigger extra callbacks between presentations. Programmatic scroll and resize bypass human input latency.
+- After a two-second settling timer, probes count root renders for six seconds per phase. [Ribbon scroll](#m3-e-scroll-motion) uses a timed sequence with separate pauses. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the initial timestamp. Motion repeats a 900 ms transition. The 400-cell grid travels up to 480 × 880 logical pixels. Resize alternates between widths of 820 and 1000 and can trigger extra callbacks between presentations. Programmatic scroll and resize bypass human input latency.
 - CPU is process CPU time divided by wall time and logical processor count over approximately the first five seconds. Working set and private bytes are instantaneous samples at the end of that interval. The new probes also sample at the start and after resize recovery.
 - Per-process GPU counters were unavailable in this environment. The original NVIDIA FrameView PresentMon_x64.exe 1.9.12728.0 attempt returned exit 1 with no usable capture. Display FPS, presentation latency and dropped frames remain unmeasured.
 

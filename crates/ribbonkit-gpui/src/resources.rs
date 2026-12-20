@@ -180,6 +180,7 @@ pub struct RibbonOptions {
     pub(super) resources: RibbonResources,
     pub(super) fallback: Option<FocusHandle>,
     pub(super) diagnostics: bool,
+    pub(super) reduce_motion: bool,
 }
 
 impl RibbonOptions {
@@ -199,6 +200,7 @@ impl RibbonOptions {
             resources: RibbonResources::default(),
             fallback: None,
             diagnostics: false,
+            reduce_motion: false,
         })
     }
     pub fn theme(mut self, value: Theme) -> Self {
@@ -221,6 +223,12 @@ impl RibbonOptions {
     /// Enable per-mount counters returned by [`crate::Ribbon::diagnostics`].
     pub fn diagnostics(mut self, enabled: bool) -> Self {
         self.diagnostics = enabled;
+        self
+    }
+
+    /// Disable glides on this mount. GPUI's app-wide preference always takes precedence.
+    pub fn reduce_motion(mut self, value: bool) -> Self {
+        self.reduce_motion = value;
         self
     }
 }

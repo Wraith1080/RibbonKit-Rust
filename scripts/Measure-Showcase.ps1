@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("debug","release")][string[]]$Profile = @("debug","release"),
-    [ValidateSet("idle","foundation","motion","scroll","resize","ribbon","ribbon-resize","ribbon-retention")][string[]]$Workload = @("idle","motion","scroll","resize"),
+    [ValidateSet("idle","foundation","motion","scroll","resize","ribbon","ribbon-scroll","ribbon-resize","ribbon-retention")][string[]]$Workload = @("idle","motion","scroll","resize"),
     [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
@@ -129,6 +129,13 @@ foreach ($build in $Profile) {
             }
             if ($mode -eq 'scroll' -and !($log -match 'max_scroll_px=4[6-8]\d\.\d,8[6-8]\d\.\d')) {
                 throw "Scroll did not traverse both axes in $stem.log"
+            }
+            if ($mode -eq 'ribbon-scroll') {
+                foreach ($pattern in '^scroll_mode=animated cycles=4 motion_requests=[1-9]', '^scroll_mode=instant cycles=2 motion_requests=0 ',
+                        '^settled_samples=6 root_renders=0 ribbon_renders=0 motion_requests=0 clicks=0 selections=0$',
+                        '^ribbon_renders=[1-9]\d* projections=0 intrinsic_requests=0 intrinsic_misses=0 ', '^timing=handler ') {
+                    if (!($log -match $pattern)) { throw "Incomplete scroll sample in $stem.log" }
+                }
             }
             if ($mode -in 'ribbon','ribbon-retention') {
                 $runs = if ($mode -eq 'ribbon') { 1 } else { 5 }

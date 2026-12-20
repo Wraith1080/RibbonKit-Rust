@@ -40,6 +40,65 @@ impl Render for Split {
 }
 
 #[test]
+fn independent_mount_motion_survives_a_sibling_tab_switch() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| {
+        let pair = cx.new(|cx| Host::new(w, cx, 2));
+        let mut def = draft();
+        for n in 0..10 {
+            def.tabs
+                .push(Tab::new(format!("extra{n}"), "More commands"));
+        }
+        let def = std::sync::Arc::new(def.build().unwrap());
+        for r in pair.read(cx).ribbons.clone() {
+            r.update(cx, |r, cx| r.replace_definition(def.clone(), w, cx));
+        }
+        Split { pair, width: 170. }
+    });
+    let rows = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        host.read(a).pair.read(a).ribbons.clone()
+    });
+    let press = |cx: &mut VisualTestContext, i: usize| {
+        let b = cx.update(|_, a| rows[i].read(a).scroll_state().strip.bounds);
+        cx.simulate_click(point(b.right() - px(9.), b.center().y), Default::default());
+    };
+    press(cx, 0);
+    press(cx, 1);
+    cx.update(|w, a| {
+        w.draw(a).clear(a);
+        for r in &rows {
+            let s = r.read(a).scroll_state().strip;
+            assert_eq!((s.offset, s.target), (0., 72.));
+        }
+        rows[0].update(a, |r, cx| r.set_reduce_motion(true, cx));
+        assert_eq!(rows[0].read(a).strip.offset(), 72.);
+        assert_eq!(rows[1].read(a).strip.offset(), 0.);
+        rows[0].update(a, |r, cx| r.set_reduce_motion(false, cx));
+    });
+    press(cx, 0);
+    cx.update(|w, a| {
+        assert_eq!(rows[0].read(a).scroll_state().strip.target, 144.);
+        rows[0].update(a, |r, cx| r.select_tab("view".into(), w, cx).unwrap());
+        w.draw(a).clear(a);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.update(|w, a| {
+        w.simulate_next_frame(a);
+        w.draw(a).clear(a);
+        let first = rows[0].read(a).scroll_state();
+        assert_eq!(first.body.offset, 0.);
+        assert_eq!(first.strip.offset, first.strip.target);
+        assert_ne!(first.strip.offset, 144.);
+        let other = rows[1].read(a);
+        assert_eq!(other.session().selected_tab().unwrap().as_str(), "home");
+        assert_eq!(other.strip.offset(), 72.);
+        assert!(host.read(a).pair.read(a).clicks.borrow().is_empty());
+    });
+}
+
+#[test]
 fn inline_fitting_tracks_flex_siblings_on_the_first_frame_and_retains_focus() {
     use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};
     let mut app = TestAppContext::single();

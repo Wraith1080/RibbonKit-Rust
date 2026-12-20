@@ -219,6 +219,138 @@ fn scroll_names_and_availability_follow_each_visible_row() {
 }
 
 #[test]
+fn both_rows_share_a_clock_and_retire_replaced_frames_without_remeasuring() {
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+    use std::time::Duration;
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    for n in 0..12 {
+        draft.tabs[0].groups[0]
+            .items
+            .push(Placement::new(format!("more{n}"), "edit.paste"));
+        draft
+            .tabs
+            .push(Tab::new(format!("extra{n}"), "Extra commands"));
+    }
+    let (editor, cx) =
+        app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+    cx.simulate_resize(size(px(200.), px(250.)));
+    cx.simulate_accessibility_activation();
+    let ribbon = cx.update(|w, a| {
+        w.activate_window();
+        w.draw(a).clear(a);
+        editor.read(a).ribbon.clone()
+    });
+    let state = |cx: &mut VisualTestContext| cx.update(|_, a| ribbon.read(a).scroll_state());
+    let stats =
+        |cx: &mut VisualTestContext| cx.update(|_, a| ribbon.read(a).diagnostics().unwrap());
+    let frame = |cx: &mut VisualTestContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|w, a| w.simulate_next_frame(a));
+        cx.run_until_parked();
+        cx.update(|w, a| w.draw(a).clear(a));
+        state(cx)
+    };
+    let initial = frame(cx, 0);
+    let warm = stats(cx);
+    let strip = initial.strip.bounds;
+    let body = initial.body.bounds;
+    let end = point(strip.right() - px(9.), strip.center().y);
+    let forward = point(body.right() - px(9.), body.center().y);
+    cx.simulate_click(end, Default::default());
+    cx.simulate_click(forward, Default::default());
+    // Multiple redraws before the next platform callback still share one request.
+    cx.update(|w, a| w.draw(a).clear(a));
+    cx.update(|w, a| w.draw(a).clear(a));
+    let first = state(cx);
+    assert_eq!((first.strip.target, first.body.target), (72., 72.));
+    assert_eq!((first.strip.offset, first.body.offset), (0., 0.));
+    assert_eq!(stats(cx).motion_requests, warm.motion_requests + 1);
+    let mid = frame(cx, 80);
+    assert_eq!((mid.strip.offset, mid.body.offset), (63., 63.));
+    cx.update(|w, _| {
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Scroll tabs backward") && tree.contains("Scroll ribbon backward"));
+    });
+    cx.simulate_click(end, Default::default());
+    cx.simulate_event(ScrollEvent {
+        position: body.center(),
+        delta: ScrollDelta::Pixels(point(px(-8.5), px(0.))),
+        ..Default::default()
+    });
+    let retarget = frame(cx, 0);
+    assert_eq!((retarget.strip.offset, retarget.strip.target), (63., 144.));
+    assert_eq!((retarget.body.offset, retarget.body.target), (71.5, 71.5));
+    frame(cx, 80);
+    cx.simulate_click(point(strip.left() + px(9.), end.y), Default::default());
+    assert_eq!(state(cx).strip.target, 72.);
+    let settled = frame(cx, 160);
+    assert_eq!((settled.strip.offset, settled.body.offset), (72., 71.5));
+    let done = stats(cx);
+    assert_eq!(
+        (done.requests, done.projections),
+        (warm.requests, warm.projections)
+    );
+    assert_eq!(frame(cx, 500), settled);
+    assert_eq!(stats(cx).motion_requests, done.motion_requests);
+
+    let wheel = ScrollEvent {
+        position: body.center(),
+        delta: ScrollDelta::Lines(point(0., -0.5)),
+        ..Default::default()
+    };
+    cx.simulate_event(wheel.clone());
+    let glide = frame(cx, 20);
+    assert!(glide.body.offset > 71.5 && glide.body.offset < glide.body.target);
+    cx.update(|_, a| a.set_reduce_motion(true));
+    let snapped = frame(cx, 0);
+    assert_eq!(snapped.body.offset, glide.body.target);
+    cx.simulate_click(end, Default::default());
+    assert_eq!(state(cx).strip.offset, 144.);
+    cx.update(|_, a| a.set_reduce_motion(false));
+    cx.simulate_click(end, Default::default());
+    frame(cx, 20);
+    cx.update(|_, a| ribbon.update(a, |r, cx| r.set_reduce_motion(true, cx)));
+    assert_eq!(state(cx).strip.offset, 216.);
+    let stopped = stats(cx);
+    cx.simulate_event(wheel);
+    frame(cx, 500);
+    assert_eq!(stopped.motion_requests, stats(cx).motion_requests);
+    cx.update(|_, a| ribbon.update(a, |r, cx| r.set_reduce_motion(false, cx)));
+
+    cx.simulate_click(end, Default::default());
+    cx.simulate_click(forward, Default::default());
+    frame(cx, 40);
+    cx.update(|w, a| assert!(Ribbon::focus_tab(&ribbon, "extra11".into(), w, a)));
+    let focused = frame(cx, 0);
+    assert!(focused.strip.offset > 288.);
+    assert!(focused.body.offset < focused.body.target);
+    cx.update(|w, a| assert!(Ribbon::focus_placement(&ribbon, "more11".into(), w, a)));
+    let revealed = frame(cx, 0);
+    assert!(revealed.body.offset > focused.body.target);
+    assert_eq!(revealed, frame(cx, 500));
+    cx.update(|_, a| {
+        let host = editor.read(a);
+        assert!(host.selections.is_empty() && host.clicks.is_empty());
+    });
+
+    assert_eq!(revealed.strip.offset, 0.); // selected Home after focus left the headers
+    cx.simulate_click(end, Default::default());
+    let before = frame(cx, 40);
+    assert!(before.strip.offset < before.strip.target);
+    cx.update(|w, a| ribbon.update(a, |r, cx| r.set_suspended(true, w, cx)));
+    cx.update(|w, a| ribbon.update(a, |r, cx| r.set_suspended(false, w, cx)));
+    let after = frame(cx, 500);
+    assert_eq!(after.strip.offset, before.strip.offset);
+    assert_eq!(after.strip.offset, after.strip.target);
+    cx.simulate_click(end, Default::default());
+    frame(cx, 40);
+    cx.simulate_resize(size(px(1800.), px(250.)));
+    let resized = frame(cx, 500);
+    assert_eq!((resized.strip.offset, resized.body.offset), (0., 0.));
+}
+
+#[test]
 fn inline_widths_reuse_measurements_and_retire_old_sizes_on_replacement() {
     use gpui::{px, size};
     use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};

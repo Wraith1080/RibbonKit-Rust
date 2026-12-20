@@ -1,5 +1,6 @@
 //! Finite, opt-in runs for measuring render callbacks separately from screen presents.
 mod ribbon;
+mod scroll;
 use crate::{
     Showcase,
     motion::{Samples, ping_pong},
@@ -16,18 +17,20 @@ pub enum Workload {
     Scroll,
     Resize,
     Ribbon,
+    RibbonScroll,
     RibbonResize,
     RibbonRetention,
 }
 
 impl Workload {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Idle,
         Self::Foundation,
         Self::Motion,
         Self::Scroll,
         Self::Resize,
         Self::Ribbon,
+        Self::RibbonScroll,
         Self::RibbonResize,
         Self::RibbonRetention,
     ];
@@ -47,13 +50,14 @@ impl Workload {
             Self::Scroll => "scroll",
             Self::Resize => "resize",
             Self::Ribbon => "ribbon",
+            Self::RibbonScroll => "ribbon-scroll",
             Self::RibbonResize => "ribbon-resize",
             Self::RibbonRetention => "ribbon-retention",
         }
     }
 
     pub fn foundation(self) -> bool {
-        matches!(self, Self::Foundation | Self::Ribbon) || self.constrained()
+        matches!(self, Self::Foundation | Self::Ribbon | Self::RibbonScroll) || self.constrained()
     }
     pub fn constrained(self) -> bool {
         matches!(self, Self::RibbonResize | Self::RibbonRetention)
@@ -120,6 +124,7 @@ pub struct Probe {
     start: Instant,
     renders: usize,
     samples: Samples,
+    sampling: bool,
     min_width: f32,
     max_width: f32,
     max_scroll: (f32, f32),
@@ -160,6 +165,7 @@ impl Showcase {
                             start: Instant::now(),
                             renders: 0,
                             samples: Samples::default(),
+                            sampling: mode != Workload::RibbonScroll,
                             min_width: f32::MAX,
                             max_width: 0.,
                             max_scroll: (0., 0.),
@@ -170,14 +176,22 @@ impl Showcase {
                         if retention {
                             println!("cycle={cycle} phase={}", mode.name());
                         }
-                        if !mode.idle() && mode != Workload::Ribbon {
+                        if !mode.idle()
+                            && !matches!(mode, Workload::Ribbon | Workload::RibbonScroll)
+                        {
                             cx.notify();
                         }
                         window.viewport_size()
                     }) else {
                         return;
                     };
-                    cx.background_executor().timer(Duration::from_secs(6)).await;
+                    if mode == Workload::RibbonScroll {
+                        if scroll::run(&view, cx).await.is_err() {
+                            return;
+                        }
+                    } else {
+                        cx.background_executor().timer(Duration::from_secs(6)).await;
+                    }
                     if view
                         .update_in(cx, |this, window, cx| {
                             let probe = this.probe.take().unwrap();
@@ -248,14 +262,18 @@ impl Showcase {
         probe.max_scroll.0 = probe.max_scroll.0.max(f32::from(offset.x).abs());
         probe.max_scroll.1 = probe.max_scroll.1.max(f32::from(offset.y).abs());
         probe.renders += 1;
-        probe.samples.record(now);
+        if probe.sampling {
+            probe.samples.record(now);
+        }
         let elapsed = now.duration_since(probe.start);
         if let Some(previous) = &mut probe.previous {
             previous.trace(elapsed, window, cx);
         }
         let t = ping_pong(elapsed);
         match probe.workload {
-            Workload::Idle | Workload::Foundation | Workload::Ribbon => return None,
+            Workload::Idle | Workload::Foundation | Workload::Ribbon | Workload::RibbonScroll => {
+                return None;
+            }
             Workload::RibbonRetention => unreachable!(),
             Workload::Motion => (),
             Workload::Scroll => self.scroll.set_offset(point(px(-480. * t), px(-880. * t))),
@@ -327,5 +345,7 @@ fn workload_arguments_round_trip_on_the_wire() {
     }
     assert_eq!(Workload::RibbonResize.name(), "ribbon-resize");
     assert!(Workload::RibbonResize.resize());
+    assert!(Workload::RibbonScroll.foundation());
+    assert!(!Workload::RibbonScroll.resize());
     assert!(!Workload::Resize.foundation());
 }

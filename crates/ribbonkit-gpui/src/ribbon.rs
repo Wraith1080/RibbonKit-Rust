@@ -2,7 +2,7 @@ use crate::{
     OptionsError, RibbonOptions, RibbonResources,
     presentation::{Presentation, TextCache},
     resources::Icons,
-    viewport::{HeaderAnchor, Scroll},
+    viewport::{HeaderAnchor, Motion, Scroll},
 };
 use gpui::{App, Context, EventEmitter, FocusHandle, SharedString, Window};
 use ribbonkit_core::{
@@ -24,6 +24,8 @@ pub(super) type Sink = Rc<dyn Fn(Activation, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RibbonDiagnostics {
     pub renders: u64,
+    /// Next-frame requests for animation, coalesced across both rows.
+    pub motion_requests: u64,
     /// Start of the most recent ribbon render, before layout and paint.
     pub last_render: Option<std::time::Instant>,
     /// Whether the last arranged body extended past its viewport.
@@ -48,6 +50,7 @@ pub struct Ribbon {
     pub(super) strip: Scroll,
     pub(super) header_anchor: HeaderAnchor,
     pub(super) body: Scroll,
+    pub(super) motion: Motion,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
     pub(super) entry: Option<Target>,
@@ -79,6 +82,7 @@ impl Ribbon {
             strip: Scroll::default(),
             header_anchor: HeaderAnchor::default(),
             body: Scroll::default(),
+            motion: Motion::default(),
             keyboard_focus: None,
             handles: HashMap::new(),
             entry: None,
@@ -91,6 +95,8 @@ impl Ribbon {
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
                 this.cancel_press(cx);
+                this.strip.interrupt();
+                this.body.interrupt();
             }
         })
         .detach();
@@ -104,6 +110,7 @@ impl Ribbon {
     /// Available when enabled through [`RibbonOptions::diagnostics`].
     pub fn diagnostics(&self) -> Option<RibbonDiagnostics> {
         self.cache.stats.map(|stats| RibbonDiagnostics {
+            motion_requests: self.motion.requests.get(),
             arrangements: self.strip.arrangements() + self.body.arrangements(),
             handles: self.handles.len(),
             body_clipped: self.view.panel.is_some() && self.body.clipped(),
@@ -268,8 +275,8 @@ impl Ribbon {
     }
 
     pub(super) fn invalidate_input(&mut self) {
-        self.strip.stop();
-        self.body.stop();
+        self.strip.interrupt();
+        self.body.interrupt();
         self.press = None;
         self.generation = self.generation.wrapping_add(1);
     }

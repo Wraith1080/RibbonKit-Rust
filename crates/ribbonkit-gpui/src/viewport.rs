@@ -2,6 +2,7 @@
 //! from the stationary, independently actionable scroll buttons.
 mod buttons;
 mod geometry;
+mod motion;
 use crate::Ribbon;
 use geometry::Axis;
 use gpui::{
@@ -9,6 +10,8 @@ use gpui::{
     InspectorElementId, LayoutId, Pixels, WeakEntity, Window, accesskit, div, point, prelude::*,
     px,
 };
+pub(crate) use motion::Motion;
+pub use motion::{ScrollPosition, ScrollState};
 use ribbonkit_core::{TabId, Target};
 use ribbonkit_themes::{Direction, Rect};
 use std::{cell::RefCell, rc::Rc};
@@ -62,6 +65,7 @@ struct State {
     bounds: Bounds<Pixels>,
     parent_clip: Bounds<Pixels>,
     offset: f32,
+    glide: Option<motion::Glide>,
     axis: Axis,
     origin: f32,
     hold: Option<buttons::Hold>,
@@ -81,6 +85,7 @@ impl State {
         // Don't undo an intentional wheel scroll on the next hover or redraw.
         if changed || self.reveal != reveal {
             self.hold = None;
+            self.glide = None;
             if let Some((_, rect)) = &reveal {
                 self.offset = axis.reveal(self.offset, rect.start, rect.width);
             }
@@ -89,8 +94,12 @@ impl State {
     }
 
     fn scroll(&mut self, delta: f32) -> bool {
+        if !delta.is_finite() || delta == 0. {
+            return false;
+        }
+        self.glide = None;
         let next = self.axis.clamp(self.offset + delta);
-        if next == self.offset || self.axis.width <= 0. || !delta.is_finite() {
+        if next == self.offset || self.axis.width <= 0. {
             return false;
         }
         self.offset = next;
@@ -113,6 +122,7 @@ impl Scroll {
 
     pub fn request_reveal(&self) {
         let mut state = self.0.borrow_mut();
+        state.glide = None;
         state.hold = None;
         state.reveal = None;
     }
@@ -122,7 +132,7 @@ impl Scroll {
         let next = state
             .axis
             .reveal(state.offset, rect.start - state.origin, rect.width);
-        let changed = next != state.offset;
+        let changed = state.glide.take().is_some() || next != state.offset;
         state.offset = next;
         changed
     }
@@ -130,6 +140,7 @@ impl Scroll {
     pub fn reset(&self) {
         let mut state = self.0.borrow_mut();
         state.offset = 0.;
+        state.glide = None;
         state.hold = None;
         state.reveal = None;
     }
@@ -194,7 +205,16 @@ impl Scroll {
                         -delta.x
                     };
                     let stopped = scroll.stop();
-                    if scroll.0.borrow_mut().scroll(distance.into()) {
+                    let moved = match event.delta {
+                        gpui::ScrollDelta::Lines(_) => scroll
+                            .0
+                            .borrow_mut()
+                            .step_by(distance.into(), r.motion_start(cx)),
+                        gpui::ScrollDelta::Pixels(_) => {
+                            scroll.0.borrow_mut().scroll(distance.into())
+                        }
+                    };
+                    if moved {
                         r.press = None;
                         cx.stop_propagation();
                         cx.notify();
@@ -278,6 +298,13 @@ impl Element for Viewport {
             state.parent_clip = window.content_mask().bounds;
             state.bounds = bounds;
             state.origin = self.origin;
+            if previous != (bounds, state.parent_clip) {
+                state.glide = None;
+                state.hold = None;
+                if let Some(press) = self.armed.take() {
+                    crate::input::Armed::cancel_after_dispatch(press, cx);
+                }
+            }
             state.arrange(
                 bounds.size.width.into(),
                 self.extent,
@@ -286,6 +313,15 @@ impl Element for Viewport {
             );
             if self.count {
                 state.arrangements += 1;
+            }
+            if state.glide.is_some()
+                && let Some(owner) = self.owner.upgrade()
+            {
+                let motion = &owner.read(cx).motion;
+                state.sample(motion.time);
+                if state.glide.is_some() {
+                    motion.request(&self.owner, window, self.count);
+                }
             }
             // GPUI constructs node bounds in device pixels before calling the
             // leaf's prepaint. Publish the parent mask before descending.
@@ -303,12 +339,6 @@ impl Element for Viewport {
                 y0: device(clip.top()),
                 y1: device(clip.bottom()),
             };
-            if previous != (bounds, state.parent_clip) {
-                state.hold = None;
-                if let Some(press) = self.armed.take() {
-                    crate::input::Armed::cancel_after_dispatch(press, cx);
-                }
-            }
             (
                 if self.rtl {
                     state.offset
@@ -394,6 +424,7 @@ mod tests {
                     RibbonSession::new(definition),
                     RibbonOptions::try_new("test", "Commands")
                         .unwrap()
+                        .reduce_motion(true)
                         .direction(direction),
                     w,
                     cx,
@@ -538,6 +569,7 @@ mod tests {
                     RibbonSession::new(def),
                     RibbonOptions::try_new("two", "Two")
                         .unwrap()
+                        .reduce_motion(true)
                         .diagnostics(true)
                         .direction(direction),
                     w,
@@ -638,11 +670,35 @@ mod tests {
             cx.simulate_mouse_up(p, Left, Default::default());
             let last = strip.offset();
             let p = end(&body);
+            // Repeat now retargets a running glide in either reading direction.
+            cx.update(|_, a| ribbon.update(a, |r, cx| r.set_reduce_motion(false, cx)));
+            cx.simulate_mouse_move(p, None, Default::default());
             cx.simulate_mouse_down(p, Left, Default::default());
             assert!(body.holding());
+            let origin = body.offset();
+            let draw = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, a| w.simulate_next_frame(a));
+                cx.update(|w, a| w.draw(a).clear(a));
+            };
+            tick(cx, 160);
+            draw(cx);
+            assert_eq!(body.offset(), origin + 72.);
+            tick(cx, 140);
+            draw(cx);
+            assert_eq!(body.0.borrow().target(), origin + 144.);
+            tick(cx, 60);
+            draw(cx);
+            assert_eq!(body.0.borrow().target(), origin + 216.);
+            tick(cx, 30);
+            draw(cx);
+            let displayed = body.offset();
+            assert!(displayed > origin + 72. && displayed < origin + 216.);
             cx.deactivate_window();
             tick(cx, 500);
+            draw(cx);
             assert!(!body.holding());
+            assert_eq!(body.0.borrow().target(), displayed);
+            assert_eq!(body.offset(), displayed);
             assert_eq!(last, strip.offset());
             cx.update(|_, a| {
                 let stats = ribbon.read(a).diagnostics().unwrap();

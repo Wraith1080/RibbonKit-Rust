@@ -91,7 +91,9 @@ On Home, choose **Adaptive** and resize the window. Click **Width** to cycle thr
 
 Choose **Adaptive → Narrow** to constrain the ribbon to 224 logical pixels and overflow both rows. Click or hold a chevron on the tab strip, then do the same in the ribbon body. Only that row moves. Try the wheel, Shift-wheel or horizontal pan, then use the keyboard to reveal a command. Switch on **RTL** and **Touch** together. Switching tabs resets the body to its logical start.
 
-The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on fixed and adaptive ribbons. They stay out of the Tab sequence. Use `RibbonResources::scroll_name` with `ScrollAction::{StripStart, StripEnd, BodyStart, BodyEnd}` for translated automation names. Start is on the right in RTL. Each button supports Invoke and eligible commands and tabs support ScrollIntoView. Movement is immediate through M3-D. [M3-E](docs/m3.md#motion-policy) adds animation.
+The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on fixed and adaptive ribbons. They stay out of the Tab sequence. Use `RibbonResources::scroll_name` with `ScrollAction::{StripStart, StripEnd, BodyStart, BodyEnd}` for translated automation names. Start is on the right in RTL. Each button supports Invoke and eligible commands and tabs support ScrollIntoView.
+
+[Scroll motion](docs/m3.md#m3-e-implementation) lasts 160 ms for a button or wheel step. Reverse during a glide, then try **Reduce motion** for immediate steps. Direct pixel input and focus reveal always move immediately. **Inspect** shows the current offsets and any pending destination. Hosts can opt out through `RibbonOptions::reduce_motion(true)` at construction or `Ribbon::set_reduce_motion` at runtime. GPUI's application preference also disables animation.
 
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
@@ -143,17 +145,18 @@ Omit `-Workload` to run the original four workloads. The `foundation` workload n
 
 ### Measure the reusable ribbon
 
-The three extra workloads are opt-in. Build the ordinary release binary first. Each log records its SHA-256, the actual hardware renderer, callback intervals and process samples. Use `-ExpectedHash` when comparing saved builds.
+The four extra workloads are opt-in. Build the ordinary release binary first. Each log records its SHA-256, the actual hardware renderer, callback intervals and process samples. Use `-ExpectedHash` when comparing saved builds.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
 cargo build --offline --locked --release
-.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon,ribbon-resize -Repeat 3 -RunName controls-01
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon,ribbon-resize,ribbon-scroll -Repeat 3 -RunName controls-01
 .\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon-retention -RunName retention-01
 ```
 
 - `ribbon` focuses and activates both Bold placements, activates Paste and the Font launcher, and selects View and Home. Check completed cycles, any partial cycle, handler time and elapsed time to the ribbon render callback. The harness checks actual command counts, selection changes and the resulting toggle and tab state.
 - `ribbon-resize` leaves 108 logical pixels on either side of the ribbon to exercise both clipping and fitting while resizing. The sampler checks the sweep and records memory five seconds after restoration.
+- `ribbon-scroll` uses the narrow adaptive sample. It presses both rows' chevrons, reverses, interrupts with a pixel pan and reveals distant items. Four animated cycles and two immediate cycles include separate checks for idle renders. Interval percentiles cover the animated portions only.
 - `ribbon-retention` runs five interaction, resize and recovery cycles in one process, taking about 100 seconds. `-Repeat` always launches fresh processes.
 
 Keep the window visible and untouched throughout each run. Each `long_interval` entry identifies a gap over 50 ms. Callback intervals, handler time and time to enter the next render measure different parts of the pipeline. See [M2-G measurements](docs/performance.md#m2-g-measurements) for limitations.

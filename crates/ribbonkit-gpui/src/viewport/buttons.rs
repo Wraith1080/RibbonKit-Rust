@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, MouseButton, Pixels, Role, Subscription,
     Task, WeakEntity, Window, accesskit::Action, div, prelude::*, px, svg,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LEFT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 12"><path d="M6.25 1.5 1.75 6 6.25 10.5" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 const RIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 12"><path d="M1.75 1.5 6.25 6 1.75 10.5" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
@@ -23,9 +23,17 @@ impl State {
         if action.start() { start > 0. } else { end > 0. }
     }
 
-    fn advance(&mut self, action: ScrollAction) -> bool {
+    fn can_repeat(&self, action: ScrollAction) -> bool {
+        if action.start() {
+            self.target() > 0.
+        } else {
+            self.target() < self.axis.limit
+        }
+    }
+
+    fn advance(&mut self, action: ScrollAction, now: Option<Instant>) -> bool {
         let step = self.axis.step();
-        self.available(action) && self.scroll(if action.start() { -step } else { step })
+        self.available(action) && self.step_by(if action.start() { -step } else { step }, now)
     }
 }
 
@@ -79,12 +87,12 @@ impl Route {
                 return;
             }
             let scroll = r.scroller(action).clone();
-            if !scroll.0.borrow_mut().advance(action) {
+            if !scroll.0.borrow_mut().advance(action, r.motion_start(cx)) {
                 return;
             }
             r.press = None;
             scroll.stop();
-            if hold && scroll.0.borrow().available(action) {
+            if hold && scroll.0.borrow().can_repeat(action) {
                 scroll.0.borrow_mut().hold = Some(repeat(action, generation, bounds, window, cx));
             }
             cx.notify();
@@ -129,8 +137,8 @@ fn repeat(
                     && w.is_window_active()
                     && r.generation == generation
                     && bounds.contains(&w.mouse_position())
-                    && state.advance(action)
-                    && state.available(action);
+                    && state.advance(action, r.motion_start(cx))
+                    && state.can_repeat(action);
                 if !more {
                     state.hold = None;
                 }

@@ -11,6 +11,7 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Setting {
+    ReduceMotion,
     Adaptive,
     Width,
     Inspect,
@@ -68,6 +69,7 @@ pub(super) struct Demo {
     pub rtl: bool,
     pub narrow: bool,
     pub adaptive: bool,
+    reduce_motion: bool,
     pub width: PreviewWidth,
     pub report: Option<String>,
     pub log: ActionLog,
@@ -86,6 +88,7 @@ impl Default for Demo {
             rtl: false,
             narrow: false,
             adaptive: false,
+            reduce_motion: false,
             width: PreviewWidth::Auto,
             report: None,
             hidden: None,
@@ -111,6 +114,7 @@ impl Demo {
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
             Setting::Adaptive => self.adaptive,
+            Setting::ReduceMotion => self.reduce_motion,
             Setting::Width | Setting::Inspect => false,
             Setting::Narrow => self.narrow,
             Setting::Language => false,
@@ -166,6 +170,10 @@ impl Demo {
         let previous = self.settings;
         self.report = None;
         match option {
+            Setting::ReduceMotion => {
+                self.reduce_motion = next;
+                ribbon.set_reduce_motion(next, cx);
+            }
             Setting::Adaptive => {
                 self.adaptive = next;
                 self.width = PreviewWidth::Auto;
@@ -206,8 +214,16 @@ impl Demo {
                             GroupTier::Collapsed => 'C',
                         })
                         .collect();
+                    let scroll = ribbon.scroll_state();
+                    let pending = if scroll.strip.target != fit.strip_offset
+                        || scroll.body.target != fit.body_offset
+                    {
+                        format!(" → {:.0}/{:.0}", scroll.strip.target, scroll.body.target)
+                    } else {
+                        String::new()
+                    };
                     self.report = Some(format!(
-                        "{:.0}/{:.0} px  ·  {tiers}  ·  Pan {:.0}/{:.0}  ·  Clicks {}",
+                        "{:.0}/{:.0} px  ·  {tiers}  ·  Pan {:.0}/{:.0}{pending}  ·  Clicks {}",
                         fit.viewport,
                         fit.extent,
                         fit.strip_offset,
