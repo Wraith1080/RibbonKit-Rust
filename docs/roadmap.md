@@ -6,7 +6,7 @@
 
 **[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**[M3 is planned for owner review](m3.md#implementation-sequence).** Start with [M3-A](m3.md#m3-a-first-change) at Extra High after review. Preserve the M2-G release binary before building. Prove the authored size sequences and reduction order in core first. Follow with measurements, live fitting, [two independent scrollers and motion](#m3-scrolling-and-animation), collapsed group flyouts, minimization and [Intel verification](m3.md#intel-performance-review).
+**[M3-A](m3.md#m3-a-verification) is ready for owner review.** Core supports opt-in size sequences and deterministic reduction over supplied widths. The existing showcase remains fixed. The [remaining M3 slices](m3.md#implementation-sequence) cover measurement, live fitting, [two independent scrollers and motion](#m3-scrolling-and-animation), collapsed group flyouts, minimization and [Intel verification](m3.md#intel-performance-review).
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -21,7 +21,7 @@ The separate Professional Ribbon Custom Control for WPF checkout was inspected r
 | Area | WPF primary reference | WinForms comparison | Rust disposition |
 | --- | --- | --- | --- |
 | Appearance | ThemeManager, template dictionaries, Crystal and Glass utilities | RibbonBuiltInTheme, renderer palettes, appearance roles | M1 resolves Office 2024 light, dark and accent roles. M2 adds template metrics, keyboard focus and indicator roles for the opaque controls. |
-| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | M2 measures fixed presentations and logical group columns. M3 uses those widths for reduction, collapse and overflow. |
+| Layout | Classic adaptive tiers, compact/touch density, simplified priorities and temporary expansion | Native metrics, row presets, collapsing and overflow | M2 measures fixed presentations and logical group columns. M3-A follows WPF's live panel order with a fixed constructor default. Theme measurement and live fitting remain planned. |
 | Commands | Commands, toggles, splits, launchers, input fields and resizable galleries | Native control and gallery presenters, split state and icon support | Preserve WPF source identity across copies. Check the current binding after click and execute at most once. |
 | Context and navigation | QAT, contextual placement, Backstage and More | QAT editing, contextual insertion, Backstage navigation and overflow | Preserve stable command IDs, contextual order, focus restoration and permission behavior. |
 | Keyboard and access | KeyTips, UIA peers, localized strings and RTL | Native UIA providers, focus navigation and RTL | M1 verified shared toggles and disabled state on Windows. M2 makes IDs, directional navigation, focus repair and UIA part of the reusable controls. Audit each later surface as it arrives. |

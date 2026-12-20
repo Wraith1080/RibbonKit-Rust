@@ -22,6 +22,7 @@
 
 mod definition;
 pub mod layout;
+pub mod reduction;
 mod session;
 
 pub use definition::{
@@ -137,12 +138,25 @@ pub enum ControlSize {
     Small,
 }
 
+/// Sizes after [`Placement::size`]. A short sequence repeats its last size.
+/// Repeated and non-monotonic sizes are valid. Only measured group widths
+/// determine whether changing tier saves space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReducedSizes {
+    #[default]
+    Keep,
+    One(ControlSize),
+    Two(ControlSize, ControlSize),
+}
+
 /// An occurrence owns its presentation and refers directly to a source command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub id: PlacementId,
     pub command: CommandId,
+    /// Full presentation, also used inside the group's flyout.
     pub size: ControlSize,
+    pub reduced_sizes: ReducedSizes,
     pub icon: Option<String>,
     pub large_icon: Option<String>,
 }
@@ -153,8 +167,20 @@ impl Placement {
             id: id.into(),
             command: command.into(),
             size: ControlSize::Large,
+            reduced_sizes: ReducedSizes::Keep,
             icon: None,
             large_icon: None,
+        }
+    }
+
+    /// Resolve a command's presentation. At [`GroupTier::Collapsed`] this is
+    /// the flyout content. The opener has its own [`Group::collapsed_icon`].
+    pub fn size_for(&self, tier: GroupTier) -> ControlSize {
+        match (tier, self.reduced_sizes) {
+            (GroupTier::Full | GroupTier::Collapsed, _) | (_, ReducedSizes::Keep) => self.size,
+            (_, ReducedSizes::One(size)) => size,
+            (GroupTier::Intermediate, ReducedSizes::Two(first, _)) => first,
+            (GroupTier::Smallest, ReducedSizes::Two(_, last)) => last,
         }
     }
 
@@ -197,11 +223,48 @@ pub enum GroupLayout {
     Columns,
 }
 
+/// A group presentation. Each command resolves its own [`ControlSize`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupTier {
+    Full,
+    Intermediate,
+    Smallest,
+    Collapsed,
+}
+
+/// How a group may give up space, independent of [`GroupLayout`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupReduction {
+    #[default]
+    Fixed,
+    Collapse,
+    Resize,
+    ResizeThenCollapse,
+}
+
+impl GroupReduction {
+    /// Allowed presentations in the order in which to try them.
+    pub const fn tiers(self) -> &'static [GroupTier] {
+        use GroupTier::*;
+        match self {
+            Self::Fixed => &[Full],
+            Self::Collapse => &[Full, Collapsed],
+            Self::Resize => &[Full, Intermediate, Smallest],
+            Self::ResizeThenCollapse => &[Full, Intermediate, Smallest, Collapsed],
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     pub id: GroupId,
     pub label: Label,
     pub layout: GroupLayout,
+    pub reduction: GroupReduction,
+    /// Higher values reduce first. Any explicit value precedes unprioritized groups.
+    pub reduction_priority: Option<i32>,
+    /// Optional host asset key for the collapsed button.
+    pub collapsed_icon: Option<String>,
     pub items: Vec<Placement>,
     pub launcher: Option<Launcher>,
 }
@@ -212,6 +275,9 @@ impl Group {
             id: id.into(),
             label: Label::new(label),
             layout: GroupLayout::Row,
+            reduction: GroupReduction::Fixed,
+            reduction_priority: None,
+            collapsed_icon: None,
             items: Vec::new(),
             launcher: None,
         }

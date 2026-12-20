@@ -8,6 +8,8 @@ The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, gro
 
 Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
 
+Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths. The current theme layout and GPUI view still use full sizes.
+
 ## Measure a fixed ribbon
 
 `Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.

@@ -313,6 +313,49 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload ribbon -Repeat 3 -RunName m2g-active-recheck
 ```
 
+## M3-A fixed ribbon check
+
+On 20 December 2026 the [M3-A worktree](m3.md#m3-a-verification) based on `20b4a50` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, on AC at 125%, Rust 1.100.1 x64 MSVC and GPUI 0.3.0. The ordinary release SHA-256 was `6F78D2CE964D32CB47727F48E1086DB543C4461712A6D55143557E5609CBF3AA`. The preserved [M2-G executable](#m2-g-measurements) matched its original hash before and after the builds. The sampler checked the executable hash and hardware Intel(R) Graphics on every launch. All samples reported driver 32.0.101.8804 and `gpu_software=false`.
+
+These probes exercise the fixed M2 view. The new width solver has no runtime caller in A. No concurrent builds or captures ran. Use the [measurement method](#measurement-method) below for callback, CPU and memory definitions.
+
+### Initial checks
+
+One six-second sample each of idle and Foundations idle recorded zero root renders. Foundations had zero ribbon renders, projections, text requests, arrangements and notifications. It retained 15 entries and 13 handles. CPU was 0.058% and 0.039% respectively. Working set and private memory were 90.0/62.4 and 95.9/67.9 MiB.
+
+In three standalone runs each, active and resize median P95 intervals were 17.67 and 10.55 ms. Maxima were 33.55 and 17.95 ms. Median CPU was 0.605% and 2.982%. Handler and issue-to-render P95 were 126.1 and 409.0 µs. These were higher than the historical M2-G values, so we repeated both workloads against the saved executable in the same session.
+
+### Matched fixed workloads
+
+Used the [M2 comparison procedure](#reproduce-the-comparison) with an isolated sampler under `artifacts/m3a-fixed-comparison`, the saved `artifacts/m3a-m2g-9c9bfe2/ribbonkit-showcase.exe` and the ordinary M3-A release. The three passes ran M2/M3, M3/M2 and M2/M3 at the same executable path. Each invocation used `-Profile release -ExpectedAdapter 'Intel(R) Graphics' -ExpectedHash $hashes[$version] -Workload ribbon,ribbon-resize -RunName "$version-$pass"` with keys `m2` and `m3`. Values are medians of the three fresh processes per row, except Max, which is the longest observed callback interval.
+
+| Workload | Build | First ms | CPU % | Working MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | M2-G | 209.90 | 0.975 | 99.9 | 71.9 | 360 / 360 | 16.65 | 17.76 | 18.88 | 36.75 |
+| Ribbon | M3-A | 173.52 | 0.644 | 97.4 | 69.3 | 360 / 360 | 16.68 | 17.70 | 19.19 | 51.03 |
+| Ribbon resize | M2-G | 192.97 | 2.788 | 103.9 | 76.0 | 810 / 810 | 7.15 | 10.57 | 16.53 | 17.95 |
+| Ribbon resize | M3-A | 173.40 | 2.571 | 106.1 | 75.9 | 858 / 858 | 6.59 | 10.29 | 16.56 | 21.66 |
+
+Median P95 changed by −0.06 ms for active callbacks and −0.28 ms for resize. Handler P95 was 131.4 µs on M2-G and 120.9 µs on M3-A. Issue-to-render P95 was 543.4 and 461.7 µs respectively. Both builds showed variation. This comparison does not establish a sustained CPU or dispatch cost increase.
+
+All resize processes crossed the clipping threshold and restored a fitting 1000-unit body with 15 entries and 13 handles. No resize requested text or rebuilt a projection. M3-A private memory after five seconds of recovery was 63.7, 73.1 and 65.4 MiB, below the respective starts of 76.6, 75.9 and 76.9 MiB. These are separate processes. The five-cycle retention check and adaptive measurements remain for [M3-I](m3.md#intel-performance-review).
+
+**Active outlier.** M3-A pass 1 recorded 180 transitions with 90 clicks and 90 executions in 6.008 seconds. P50 was 33.28 ms and P95 was 34.74 ms. Interval 2 reached 51.03 ms, the only matched gap over 50 ms. The maximum handler and issue-to-render times in that process were 407.9 and 787.5 µs. Passes 2 and 3 recorded 360 and 361 transitions with P95 of 17.70 and 17.53 ms. The table includes all three passes.
+
+Repeated the active probe separately at the same isolated M3-A path with the same hash and adapter checks and `-Workload ribbon -Repeat 3 -RunName m3a-active-recheck`. The three processes completed 358, 359 and 359 transitions. P95 was 18.04, 18.06 and 17.85 ms with maxima of 34.89, 35.07 and 33.68 ms. The slower cadence did not recur. The cause remains open. These callback measurements cannot identify display presentation timing.
+
+To reproduce the initial checks with the same binaries, choose unused run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='6F78D2CE964D32CB47727F48E1086DB543C4461712A6D55143557E5609CBF3AA' }
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -RunName m3a-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -RunName m3a-controls-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 2 -RunName m3a-controls-02
+```
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.
