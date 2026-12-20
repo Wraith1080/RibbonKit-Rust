@@ -268,6 +268,8 @@ impl Ribbon {
     }
 
     pub(super) fn invalidate_input(&mut self) {
+        self.strip.stop();
+        self.body.stop();
         self.press = None;
         self.generation = self.generation.wrapping_add(1);
     }

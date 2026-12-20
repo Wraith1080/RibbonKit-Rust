@@ -246,4 +246,16 @@ impl Metrics {
             ..Default::default()
         }
     }
+
+    /// Full hit width of a tab strip or ribbon body scroll button.
+    pub fn scroll_button_width(&self) -> f32 {
+        self.minimum_target().max(22.)
+    }
+
+    pub fn scroll_button_margin(&self) -> f32 {
+        match self.density {
+            Density::Compact => 2.,
+            Density::Touch => 0.,
+        }
+    }
 }

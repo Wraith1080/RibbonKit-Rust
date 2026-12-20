@@ -106,6 +106,8 @@ pub fn run(foundation: bool) {
                             (Page::Foundation, "light-inline-step"),
                             (Page::Foundation, "light-inline-ltr"),
                             (Page::Foundation, "dark-touch-inline-rtl"),
+                            (Page::Foundation, "light-scroll-ltr"),
+                            (Page::Foundation, "dark-touch-scroll-rtl"),
                         ]
                     } else {
                         &[
@@ -144,6 +146,10 @@ pub fn run(foundation: bool) {
                         let image = cx
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
+                                if name.contains("-scroll-") {
+                                    pan_rows(window, cx, 1.);
+                                    window.draw(cx).clear(cx);
+                                }
                                 window.render_to_image()
                             })
                             .expect("draw scene")
@@ -205,6 +211,23 @@ pub fn run(foundation: bool) {
                                     );
                                 })
                                 .expect("inspect first adaptive frame");
+                        } else if name.contains("-scroll-") {
+                            let centers = if name.starts_with("dark-") {
+                                [(392, 166), (564, 166), (402, 273), (552, 273)]
+                            } else {
+                                [(379, 160), (573, 160), (391, 232), (563, 232)]
+                            };
+                            verify_icons(&scene, percent, name, centers);
+                            handle
+                                .update(cx, |this, _, cx| {
+                                    let ribbon = this.foundation().ribbon();
+                                    let fit = ribbon.read(cx).inline_fit().unwrap();
+                                    assert_eq!((fit.strip_offset, fit.body_offset), (72., 96.));
+                                    assert!(fit.extent > fit.viewport + fit.body_offset);
+                                })
+                                .expect("independent interior positions");
+                            cx.update_window(handle.into(), |_, w, cx| pan_rows(w, cx, -1.))
+                                .expect("restore both offsets before the next scene");
                         } else if foundation {
                             verify_foundation(&scene, percent, name);
                         }
@@ -419,6 +442,21 @@ fn verify_foundation(scene: &image::RgbaImage, scale: u32, name: &str) {
             b.saturating_sub(r) > 50
         });
         assert!(ring, "keyboard contour at {scale}%");
+    }
+}
+
+fn pan_rows(window: &mut gpui::Window, cx: &mut App, direction: f32) {
+    use gpui::{InputEvent, ScrollDelta, ScrollEvent};
+    for (y, distance) in [(160., 72.), (212., 96.)] {
+        window.dispatch_event(
+            ScrollEvent {
+                position: point(px(477.), px(y)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-direction * distance))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
     }
 }
 

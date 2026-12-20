@@ -43,9 +43,14 @@ impl Language {
     }
 
     pub fn resources(self) -> RibbonResources {
+        use ribbonkit_gpui::ScrollAction::*;
         let strings = match self {
             Self::English => RibbonResources::new("en-US").tab_list_name("Ribbon tabs"),
             Self::Indonesian => RibbonResources::new("id-ID")
+                .scroll_name(StripStart, "Gulir tab mundur")
+                .scroll_name(StripEnd, "Gulir tab maju")
+                .scroll_name(BodyStart, "Gulir pita mundur")
+                .scroll_name(BodyEnd, "Gulir pita maju")
                 .tab_list_name("Tab pita")
                 .text("tab.home", "Beranda")
                 .text("tab.view", "Tampilan")
@@ -73,6 +78,10 @@ impl Language {
                 .text("font.launcher", "Opsi fon lainnya")
                 .text("view.launcher", "Opsi tampilan"),
             Self::Arabic => RibbonResources::new("ar-SA")
+                .scroll_name(StripStart, "تمرير علامات التبويب للخلف")
+                .scroll_name(StripEnd, "تمرير علامات التبويب للأمام")
+                .scroll_name(BodyStart, "تمرير الشريط للخلف")
+                .scroll_name(BodyEnd, "تمرير الشريط للأمام")
                 .tab_list_name("علامات تبويب الشريط")
                 .text("tab.home", "الصفحة الرئيسية")
                 .text("tab.view", "عرض")
@@ -100,6 +109,10 @@ impl Language {
                 .text("font.launcher", "خيارات الخط")
                 .text("view.launcher", "خيارات العرض"),
             Self::Hebrew => RibbonResources::new("he-IL")
+                .scroll_name(StripStart, "גלילת כרטיסיות אחורה")
+                .scroll_name(StripEnd, "גלילת כרטיסיות קדימה")
+                .scroll_name(BodyStart, "גלילת רצועת הכלים אחורה")
+                .scroll_name(BodyEnd, "גלילת רצועת הכלים קדימה")
                 .tab_list_name("כרטיסיות רצועת הכלים")
                 .text("tab.home", "בית")
                 .text("tab.view", "תצוגה")

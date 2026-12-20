@@ -89,7 +89,9 @@ Try the small Bold icon in Favorites, the larger Bold in Font and the launcher b
 
 On Home, choose **Adaptive** and resize the window. Click **Width** to cycle through Full, First step, Minimum, Overflow and Auto. Clipboard stacks first, then drops labels where icons are available. **Inspect** takes a snapshot of body viewport and content width, group tiers in authored order (F, I and S for Full, Intermediate and Smallest), tab and body scroll offsets, and click count. Click it again to refresh. Toggle **Adaptive** off to restore the original sample.
 
-Choose **Narrow** to constrain the ribbon to 224 logical pixels. Scroll over the body with a mouse wheel or horizontal gesture, then press Tab to bring the next control into view. Try **RTL** and **Touch** together. Switching tabs resets the body to its logical start. The [M3 plan](docs/m3.md) covers collapsed groups, animated scroll buttons for the body and tab headers, and minimization.
+Choose **Adaptive → Narrow** to constrain the ribbon to 224 logical pixels and overflow both rows. Click or hold a chevron on the tab strip, then do the same in the ribbon body. Only that row moves. Try the wheel, Shift-wheel or horizontal pan, then use the keyboard to reveal a command. Switch on **RTL** and **Touch** together. Switching tabs resets the body to its logical start.
+
+The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on fixed and adaptive ribbons. They stay out of the Tab sequence. Use `RibbonResources::scroll_name` with `ScrollAction::{StripStart, StripEnd, BodyStart, BodyEnd}` for translated automation names. Start is on the right in RTL. Each button supports Invoke and eligible commands and tabs support ScrollIntoView. Movement is immediate through M3-D. [M3-E](docs/m3.md#motion-policy) adds animation.
 
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
@@ -114,7 +116,7 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 48 images under `artifacts/foundation` cover seven fixed and four adaptive scenes at four scales, plus four narrow pointer states at 125%. Full and First step use a wider editor so both tiers fit.
+Use `cargo run --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 56 images under `artifacts/foundation` cover seven fixed and six adaptive scenes at four scales, plus four narrow pointer states at 125%. Full and First step use a wider editor so both tiers fit. The two scroll scenes show all four arrows with the rows at different positions.
 
 On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the execution count, disabled state, keyboard navigation, localized names and tab restoration. It then switches to Adaptive, checks the changing Clipboard targets and automation identity, and returns to the fixed definition. It closes the test window when finished.
 

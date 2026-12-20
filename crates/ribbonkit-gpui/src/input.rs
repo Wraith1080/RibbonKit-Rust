@@ -203,7 +203,7 @@ impl Ribbon {
     /// (for example a native capture-loss notification) can forward it here.
     /// Returns whether a press was pending.
     pub fn cancel_press(&mut self, cx: &mut Context<Self>) -> bool {
-        let armed = self.press.take().is_some();
+        let armed = self.press.take().is_some() | self.strip.stop() | self.body.stop();
         if armed {
             cx.notify();
         }
@@ -214,6 +214,7 @@ impl Ribbon {
         &self,
         element: Stateful<Div>,
         target: Target,
+        rect: ribbonkit_themes::Rect,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let route = Rc::new(Route {
@@ -225,6 +226,7 @@ impl Ribbon {
         let key = route.clone();
         let click = route.clone();
         let focus = route.clone();
+        let reveal = route.clone();
         element
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -258,6 +260,21 @@ impl Ribbon {
             .on_a11y_action(Action::Focus, move |_, window, cx| {
                 focus.request_focus(window, cx)
             })
+            .on_a11y_action(Action::ScrollIntoView, move |_, _, cx| {
+                let _ = reveal.ribbon.update(cx, |r, cx| {
+                    if reveal.live(r) {
+                        let row = if matches!(reveal.target, Target::Tab(_)) {
+                            &r.strip
+                        } else {
+                            &r.body
+                        };
+                        if row.stop() | row.reveal_item(rect) {
+                            r.press = None;
+                            cx.notify();
+                        }
+                    }
+                });
+            })
             .on_a11y_action(Action::Click, move |_, window, cx| {
                 route.commit(None, window, cx);
             })
@@ -275,15 +292,30 @@ pub(super) fn watch_pointer(ribbon: WeakEntity<Ribbon>, window: &mut Window) {
     });
     let motion = ribbon.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase.capture() && event.pressed_button != Some(MouseButton::Left) {
+        if phase.capture()
+            && (event.pressed_button != Some(MouseButton::Left)
+                || motion.upgrade().is_some_and(|entity| {
+                    let r = entity.read(cx);
+                    r.body.outside_held_button(event.position)
+                        || r.strip.outside_held_button(event.position)
+                }))
+        {
             cancel_if_armed(&motion, cx, true);
+        }
+    });
+    let exit = ribbon.clone();
+    window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+        if phase.capture() && exit.upgrade().is_some_and(|r| r.read(cx).repeating()) {
+            cancel_if_armed(&exit, cx, true);
         }
     });
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if !phase.capture() {
             return;
         }
-        if event.button != MouseButton::Left {
+        if event.button != MouseButton::Left
+            || ribbon.upgrade().is_some_and(|r| r.read(cx).repeating())
+        {
             cancel_if_armed(&ribbon, cx, true);
         } else if let Some(entity) = ribbon.upgrade()
             && let Some(armed) = &entity.read(cx).press
@@ -297,11 +329,12 @@ pub(super) fn watch_pointer(ribbon: WeakEntity<Ribbon>, window: &mut Window) {
 
 fn cancel_if_armed(ribbon: &WeakEntity<Ribbon>, cx: &mut App, mouse_only: bool) {
     if let Some(entity) = ribbon.upgrade()
-        && entity
-            .read(cx)
-            .press
-            .as_ref()
-            .is_some_and(|a| !mouse_only || a.button == Press::Mouse)
+        && (entity.read(cx).repeating()
+            || entity
+                .read(cx)
+                .press
+                .as_ref()
+                .is_some_and(|a| !mouse_only || a.button == Press::Mouse))
     {
         entity.update(cx, |r, cx| r.cancel_press(cx));
     }
@@ -376,18 +409,8 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, a| {
             let r = ribbon.read(a);
-            // Minimal reveal can leave the group's leading margin offscreen.
-            let layout = &r.view.layout;
-            let row = r
-                .options
-                .theme
-                .metrics()
-                .frame(layout, layout.body.width)
-                .row;
-            assert_eq!(
-                r.body.offset(),
-                layout.groups[0].items[0].target.start - row.start
-            );
+            // At any positive offset the start arrow would cover this item.
+            assert_eq!(r.body.offset(), 0.);
         });
         cx.simulate_mouse_down(hit, MouseButton::Left, Default::default());
         cx.update(|w, a| {

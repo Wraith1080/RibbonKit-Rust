@@ -59,7 +59,7 @@ function Find-FoundationNode([string]$Id) {
         $value = "rk/foundation/tab/$Id"
     } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
         $value = "rk/foundation/placement/$Id"
-    } elseif ($Id -in 'strip', 'root') {
+    } elseif ($Id -in 'strip', 'root' -or $Id -like 'scroll/*') {
         $value = "rk/foundation/$Id"
     } elseif ($Id -like 'group.*') {
         $value = "rk/foundation/group/$Id"
@@ -291,6 +291,60 @@ function Assert-RibbonInput {
     Write-Output 'Header navigation, columns, launcher, Escape, held Space and drag cancellation verified'
 }
 
+function Assert-ScrollPosition([int]$Strip, [int]$Body) {
+    Invoke-FoundationControl inspect
+    $report = (Find-FoundationNode fit).Current.Name
+    if ($report -notmatch "Pan $Strip/$Body\s") { throw "Wrong scroll position $report" }
+}
+
+function Assert-RibbonScrollers {
+    # Both rows overflow in Indonesian Touch RTL. Logical end is on the left.
+    foreach ($row in 'strip', 'body') {
+        $button = Find-FoundationNode "scroll/$row/end"
+        $expected = if ($row -eq 'strip') { 'Gulir tab maju' } else { 'Gulir pita maju' }
+        if ($button.Current.Name -cne $expected -or $button.Current.IsKeyboardFocusable -or
+            $button.Current.ControlType -ne [Windows.Automation.ControlType]::Button) {
+            throw "Wrong $row scroll button semantics"
+        }
+        $null = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    }
+    Assert-ScrollPosition 0 0
+    Invoke-FoundationControl 'scroll/strip/end'
+    Assert-ScrollPosition 72 0
+    Send-FoundationClick 'scroll/body/end'
+    Assert-ScrollPosition 72 72
+    foreach ($row in 'strip', 'body') {
+        $start = (Find-FoundationNode "scroll/$row/start").Current.BoundingRectangle
+        $end = (Find-FoundationNode "scroll/$row/end").Current.BoundingRectangle
+        if ($start.Left -le $end.Right) { throw "Incorrect RTL $row buttons" }
+        $items = if ($row -eq 'strip') { 'tab.home','tab.view','tab.insert' }
+                 else { 'bold.primary','bold.favorite','paste.favorite','clipboard.copy' }
+        foreach ($id in $items) {
+            $rect = (Find-FoundationNode $id).Current.BoundingRectangle
+            if ($rect.Width -gt 0 -and ($rect.Left -lt $end.Right - 1 -or $rect.Right -gt $start.Left + 1)) {
+                throw "$id extends into an overlay"
+            }
+        }
+    }
+    Invoke-FoundationControl 'scroll/body/start'
+    Assert-ScrollPosition 72 0
+    Invoke-FoundationControl 'scroll/strip/start'
+    Assert-ScrollPosition 0 0
+    $homeTab = Find-FoundationNode tab.home
+    $homeTab.SetFocus()
+    Start-Sleep -Milliseconds 150
+    $focused = $homeTab.Current.HasKeyboardFocus
+    foreach ($id in 'tab.help','editing.select','tab.home','bold.primary') {
+        $node = Find-FoundationNode $id
+        $node.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
+        Wait-FoundationState "ScrollIntoView $id" { $node.Current.BoundingRectangle.Width -gt 0 }
+        if ($focused -and !$homeTab.Current.HasKeyboardFocus) { throw "$id stole focus on reveal" }
+    }
+    Assert-RibbonSelection tab.home
+    Assert-FoundationState 17 clipboard.copy $true
+    Write-Output 'Both RTL scrollers, independent steps, clipped targets and ScrollItem reveal verified'
+}
+
 function Assert-InlineRibbon {
     # The fixed sequence ends in Indonesian, Compact LTR, with Home selected.
     Invoke-FoundationControl adaptive
@@ -340,6 +394,7 @@ function Assert-InlineRibbon {
     Invoke-FoundationControl density
     $full = (Find-FoundationNode editing.select).Current.BoundingRectangle
     Invoke-FoundationControl narrow
+    Assert-RibbonScrollers
     Wait-FoundationState 'RTL clipping before focus' {
         (Find-FoundationNode clipboard.copy).Current.BoundingRectangle.Width -le 0
     }

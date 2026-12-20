@@ -424,6 +424,40 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 
 M2-G P95 was 10.95, 11.14 and 11.32 ms. M3-C recorded 11.52, 10.60 and 10.46 ms. Matched median P95 was 0.54 ms lower in M3-C and CPU was 0.176 percentage points higher. Recovery private memory was 74.3 MiB at the median in both builds. The apparent resize slowdown did not repeat in the paired comparison. The spread and small sample warrant another CPU and resize comparison in M3-I. No timed interval exceeded 50 ms. These callback intervals cannot establish displayed frame times.
 
+## M3-D fixed ribbon check
+
+On 20 December 2026 the [M3-D worktree](m3.md#m3-d-verification) based on `00d2bb9` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, AC, 125%, Rust 1.100.1 x64 MSVC and GPUI 0.3.0. All nine original processes matched the release hash below and reported Intel(R) Graphics, driver 32.0.101.8804, `gpu_software=false`. The fixed resize sweep now shows and hides the body chevron as it crosses the clipping boundary. These standalone checks cover regression and recovery. The dedicated scroll workload is planned for M3-E.
+
+Idle and Foundations idle each recorded zero root renders in six seconds. Foundations also recorded zero ribbon renders, projections, intrinsic requests, arrangements and notifications with 15 entries and 13 handles. Idle and Foundations CPU was 0.058% and 0.137%. Working set / private memory was 106.6 / 79.0 and 96.4 / 68.1 MiB respectively.
+
+Medians of three fresh processes per workload follow. Max is the longest observed root callback interval. See [measurement method](#measurement-method) for timing limits.
+
+| Fixed workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon | 157.32 | 0.566 | 99.6 | 71.3 | 360 / 360 | 16.67 | 17.39 | 18.56 | 35.83 |
+| Ribbon resize | 160.88 | 3.105 | 104.3 | 76.1 | 763 / 763 | 7.45 | 10.85 | 16.80 | 49.16 |
+
+Active P95 was 17.37, 30.95 and 17.39 ms with 360, 342 and 360 transitions. The second process delivered 172 clicks and executions. The other two delivered 180 each. Median handler and issue-to-render P95 were 95.2 and 280.2 µs. In the slower trial their maxima were 185.7 and 430.9 µs. These timings do not establish the cause of the slowdown.
+
+Resize P95 was 10.85, 12.56 and 10.68 ms. The median was 0.59 ms above the historical M2-G value. The first sweep reached 49.16 ms. All sweeps restored width 1000 without clipping, 15 entries and 13 handles after zero projection rebuilds or intrinsic requests. The standalone resize CPU was 0.137 percentage points above M3-C. Keep the matched comparison for M3-I.
+
+**Same-process recovery.** Five cycles each restored 16 entries and 13 handles. Only the first active phase missed the text cache once. Private memory started at 78.2 MiB and measured 75.0, 74.0, 74.0, 73.5 and 73.4 MiB after the five-second recoveries. Active P95 ranged from 17.42 to 17.63 ms and resize P95 from 10.38 to 11.20 ms. The longest interval was 35.21 ms.
+
+**Active recheck.** Three more processes with the same executable hash, hardware Intel adapter, driver, AC and scale produced P95 of 17.48, 17.63 and 17.58 ms. All completed 180 clicks and executions. The 30.95 ms P95 did not recur. No timed interval exceeded 50 ms across the original and follow-up samples.
+
+Reproduce with fresh run names.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='05D304AFF894A95DCA071B1E38D0A4A692F2DB431660462D26BDD9E57A2C33A2' }
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -RunName m3d-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon,ribbon-resize -Repeat 3 -RunName m3d-controls-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3d-retention-01
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon -Repeat 3 -RunName m3d-active-recheck
+```
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

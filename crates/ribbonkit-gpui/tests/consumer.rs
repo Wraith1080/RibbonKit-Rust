@@ -164,6 +164,61 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn scroll_names_and_availability_follow_each_visible_row() {
+    use gpui::{px, size};
+    use ribbonkit_gpui::ScrollAction::*;
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    for n in 0..8 {
+        draft.tabs[0].groups[0]
+            .items
+            .push(Placement::new(format!("more{n}"), "edit.paste"));
+    }
+    let fixed = Arc::new(draft.clone().build().unwrap());
+    for n in 0..9 {
+        draft
+            .tabs
+            .push(Tab::new(format!("extra{n}"), "Extra commands"));
+    }
+    let long = Arc::new(draft.build().unwrap());
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(fixed, w, cx));
+    cx.simulate_accessibility_activation();
+    let ribbon = cx.update(|w, a| {
+        let ribbon = editor.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| {
+            r.set_resources(
+                RibbonResources::new("id-ID")
+                    .scroll_name(StripEnd, "Gulir tab maju")
+                    .scroll_name(BodyEnd, "   "),
+                w,
+                cx,
+            );
+        });
+        ribbon
+    });
+    let check = |cx: &mut VisualTestContext, strip: bool, body: bool| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let tree = w.debug_a11y_tree_json().unwrap();
+            assert_eq!(tree.contains("Gulir tab maju"), strip, "{tree}");
+            assert_eq!(tree.contains("Scroll ribbon forward"), body, "{tree}");
+            assert!(editor.read(a).clicks.is_empty());
+        });
+    };
+    cx.simulate_resize(size(px(1800.), px(300.)));
+    check(cx, false, false);
+    cx.simulate_resize(size(px(220.), px(300.)));
+    check(cx, false, true);
+    cx.update(|w, a| ribbon.update(a, |r, cx| r.replace_definition(long, w, cx)));
+    check(cx, true, true);
+    cx.update(|w, a| ribbon.update(a, |r, cx| r.select_tab("tab.view".into(), w, cx).unwrap()));
+    check(cx, true, false);
+    cx.simulate_resize(size(px(40.), px(300.)));
+    check(cx, false, false);
+}
+
+#[test]
 fn inline_widths_reuse_measurements_and_retire_old_sizes_on_replacement() {
     use gpui::{px, size};
     use ribbonkit_core::{GroupReduction, GroupTier, ReducedSizes};

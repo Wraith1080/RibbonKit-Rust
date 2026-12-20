@@ -11,7 +11,7 @@ use ribbonkit_themes::{
 const LAUNCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" stroke="black" stroke-width="1.2" stroke-linecap="round" fill="none"><path d="M1 3.5V1h2.5M2.5 2.5 7 7M7 4.5V7H4.5"/></svg>"#;
 const LAUNCH_RTL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" stroke="black" stroke-width="1.2" stroke-linecap="round" fill="none"><path d="M7 3.5V1H4.5M5.5 2.5 1 7M1 4.5V7h2.5"/></svg>"#;
 
-fn ink(Rgb(r, g, b): Rgb) -> Rgba {
+pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
@@ -87,6 +87,7 @@ impl Ribbon {
             button = self.bind(
                 button.group(node.id.clone()).track_focus(handle),
                 target.clone(),
+                bounds,
                 cx,
             );
         } else {

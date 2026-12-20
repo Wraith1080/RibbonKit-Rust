@@ -1,9 +1,13 @@
-//! A fixed strip or row. The parent div supplies the same overflow mask for
-//! prepaint and paint. Move the real GPUI subtree once, before hit testing.
+//! Arrange each row against its bare width. Mask moving controls separately
+//! from the stationary, independently actionable scroll buttons.
+mod buttons;
+mod geometry;
 use crate::Ribbon;
+use geometry::Axis;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, Pixels, Window, accesskit, div, point, prelude::*, px,
+    AnyElement, App, Bounds, ContentMask, Context, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, WeakEntity, Window, accesskit, div, point, prelude::*,
+    px,
 };
 use ribbonkit_core::{TabId, Target};
 use ribbonkit_themes::{Direction, Rect};
@@ -56,38 +60,37 @@ impl HeaderAnchor {
 #[derive(Default)]
 struct State {
     bounds: Bounds<Pixels>,
+    parent_clip: Bounds<Pixels>,
     offset: f32,
-    width: f32,
+    axis: Axis,
+    origin: f32,
+    hold: Option<buttons::Hold>,
     extent: f32,
-    limit: f32,
     reveal: Option<(Target, Rect)>,
     clip: accesskit::Rect,
     arrangements: u64,
 }
 
 impl State {
-    fn arrange(&mut self, width: f32, extent: f32, reveal: Option<(Target, Rect)>) {
+    fn arrange(&mut self, width: f32, extent: f32, button: f32, reveal: Option<(Target, Rect)>) {
+        let axis = Axis::new(width, extent, button);
+        let changed = self.axis != axis || self.extent != extent;
+        self.axis = axis;
         self.extent = extent;
-        self.limit = (extent - width).max(0.);
+        self.offset = axis.clamp(self.offset);
         // Don't undo an intentional wheel scroll on the next hover or redraw.
-        if (self.width != width || self.reveal != reveal)
-            && let Some((_, rect)) = &reveal
-        {
-            self.offset = if rect.width >= width {
-                rect.start
-            } else {
-                self.offset
-                    .clamp(rect.start + (rect.width - width), rect.start)
-            };
+        if changed || self.reveal != reveal {
+            self.hold = None;
+            if let Some((_, rect)) = &reveal {
+                self.offset = axis.reveal(self.offset, rect.start, rect.width);
+            }
         }
-        self.offset = self.offset.clamp(0., self.limit);
         self.reveal = reveal;
-        self.width = width;
     }
 
     fn scroll(&mut self, delta: f32) -> bool {
-        let next = (self.offset + delta).clamp(0., self.limit);
-        if next == self.offset || self.width <= 0. || !next.is_finite() {
+        let next = self.axis.clamp(self.offset + delta);
+        if next == self.offset || self.axis.width <= 0. || !delta.is_finite() {
             return false;
         }
         self.offset = next;
@@ -97,7 +100,7 @@ impl State {
 
 impl Scroll {
     pub fn width(&self) -> f32 {
-        self.0.borrow().width
+        self.0.borrow().axis.width
     }
 
     pub fn extent(&self) -> f32 {
@@ -109,12 +112,25 @@ impl Scroll {
     }
 
     pub fn request_reveal(&self) {
-        self.0.borrow_mut().reveal = None;
+        let mut state = self.0.borrow_mut();
+        state.hold = None;
+        state.reveal = None;
+    }
+
+    pub fn reveal_item(&self, rect: Rect) -> bool {
+        let mut state = self.0.borrow_mut();
+        let next = state
+            .axis
+            .reveal(state.offset, rect.start - state.origin, rect.width);
+        let changed = next != state.offset;
+        state.offset = next;
+        changed
     }
 
     pub fn reset(&self) {
         let mut state = self.0.borrow_mut();
         state.offset = 0.;
+        state.hold = None;
         state.reveal = None;
     }
 
@@ -130,7 +146,7 @@ impl Scroll {
     }
 
     pub fn clipped(&self) -> bool {
-        self.0.borrow().limit > 0.
+        self.0.borrow().axis.limit > 0.
     }
 
     pub fn arrangements(&self) -> u64 {
@@ -151,6 +167,7 @@ impl Scroll {
         let end = (parent.width - start - frame.width).max(0.);
         let scroll = self.clone();
         let strip = Rc::ptr_eq(&self.0, &ribbon.strip.0);
+        let generation = ribbon.generation;
         div()
             .absolute()
             .left(px(if rtl { end } else { start }))
@@ -160,7 +177,11 @@ impl Scroll {
             .overflow_hidden()
             .on_scroll(
                 cx.listener(move |r, event: &gpui::ScrollEvent, window, cx| {
-                    if r.suspended || event.modifiers.control || event.modifiers.platform {
+                    if r.suspended
+                        || generation != r.generation
+                        || event.modifiers.control
+                        || event.modifiers.platform
+                    {
                         return;
                     }
                     let delta = event.delta.pixel_delta(window.line_height());
@@ -172,15 +193,21 @@ impl Scroll {
                     } else {
                         -delta.x
                     };
+                    let stopped = scroll.stop();
                     if scroll.0.borrow_mut().scroll(distance.into()) {
                         r.press = None;
                         cx.stop_propagation();
+                        cx.notify();
+                    } else if stopped {
                         cx.notify();
                     }
                 }),
             )
             .child(Viewport {
-                pointer_watch: strip.then(|| cx.weak_entity()),
+                owner: cx.weak_entity(),
+                strip,
+                origin: frame.start,
+                button: ribbon.options.theme.metrics().scroll_button_width(),
                 armed: ribbon
                     .press
                     .as_ref()
@@ -201,7 +228,10 @@ impl Scroll {
 
 struct Viewport {
     armed: Option<std::rc::Weak<crate::input::Armed>>,
-    pointer_watch: Option<gpui::WeakEntity<Ribbon>>,
+    owner: WeakEntity<Ribbon>,
+    strip: bool,
+    origin: f32,
+    button: f32,
     child: AnyElement,
     scroll: Scroll,
     extent: f32,
@@ -212,7 +242,7 @@ struct Viewport {
 
 impl Element for Viewport {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = (ContentMask<Pixels>, Vec<AnyElement>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -239,20 +269,33 @@ impl Element for Viewport {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
-        let offset = {
+    ) -> Self::PrepaintState {
+        let (offset, mask, left, right) = {
             let mut state = self.scroll.0.borrow_mut();
             // Wheel movement already cancels the press. Focus reveal of a
             // partially visible target can pan within the same viewport.
-            let previous = (state.bounds, state.clip);
+            let previous = (state.bounds, state.parent_clip);
+            state.parent_clip = window.content_mask().bounds;
             state.bounds = bounds;
-            state.arrange(bounds.size.width.into(), self.extent, self.reveal.clone());
+            state.origin = self.origin;
+            state.arrange(
+                bounds.size.width.into(),
+                self.extent,
+                self.button,
+                self.reveal.clone(),
+            );
             if self.count {
                 state.arrangements += 1;
             }
             // GPUI constructs node bounds in device pixels before calling the
             // leaf's prepaint. Publish the parent mask before descending.
-            let clip = window.content_mask().bounds;
+            let (a, b) = state.axis.insets(state.offset);
+            let (left, right) = if self.rtl { (b, a) } else { (a, b) };
+            let mut visible = bounds;
+            visible.origin.x += px(left);
+            visible.size.width -= px(left + right);
+            let mask = ContentMask { bounds: visible }.intersect(&window.content_mask());
+            let clip = mask.bounds;
             let device = |p: Pixels| f32::from(p) as f64 * window.scale_factor() as f64;
             state.clip = accesskit::Rect {
                 x0: device(clip.left()),
@@ -260,20 +303,42 @@ impl Element for Viewport {
                 y0: device(clip.top()),
                 y1: device(clip.bottom()),
             };
-            if previous != (bounds, state.clip)
-                && let Some(press) = self.armed.take()
-            {
-                crate::input::Armed::cancel_after_dispatch(press, cx);
+            if previous != (bounds, state.parent_clip) {
+                state.hold = None;
+                if let Some(press) = self.armed.take() {
+                    crate::input::Armed::cancel_after_dispatch(press, cx);
+                }
             }
-            if self.rtl {
-                state.offset
-            } else {
-                -state.offset
-            }
+            (
+                if self.rtl {
+                    state.offset
+                } else {
+                    -state.offset
+                },
+                mask,
+                left,
+                right,
+            )
         };
-        window.with_element_offset(point(px(offset), px(0.)), |window| {
-            self.child.prepaint(window, cx);
+        window.with_content_mask(Some(mask), |window| {
+            window.with_element_offset(point(px(offset), px(0.)), |window| {
+                self.child.prepaint(window, cx);
+            });
         });
+        let mut buttons = Vec::new();
+        for (on_left, width) in [(true, left), (false, right)] {
+            if width > 0. {
+                let mut rect = bounds;
+                rect.size.width = px(width);
+                if !on_left {
+                    rect.origin.x = bounds.right() - px(width);
+                }
+                if let Some(button) = self.button_at(rect, on_left, window, cx) {
+                    buttons.push(button);
+                }
+            }
+        }
+        (mask, buttons)
     }
 
     fn paint(
@@ -282,14 +347,17 @@ impl Element for Viewport {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        (mask, buttons): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(ribbon) = self.pointer_watch.take() {
-            crate::input::watch_pointer(ribbon, window);
+        if self.strip {
+            crate::input::watch_pointer(self.owner.clone(), window);
         }
-        self.child.paint(window, cx);
+        window.with_content_mask(Some(*mask), |window| self.child.paint(window, cx));
+        for button in buttons {
+            button.paint(window, cx);
+        }
     }
 }
 
@@ -345,13 +413,34 @@ mod tests {
                     w.scale_factor(),
                 )
             });
-            assert!(strip.0.borrow().limit > 0. && body.0.borrow().limit > 0.);
+            assert!(strip.0.borrow().axis.limit > 0. && body.0.borrow().axis.limit > 0.);
             let rtl = direction == Direction::Rtl;
             let scroll = |y, x| ScrollEvent {
                 position: point(px(55.), y),
                 delta: ScrollDelta::Pixels(point(px(if rtl { x } else { -x }), px(0.))),
                 ..Default::default()
             };
+            let mut wheel = scroll(y, 0.);
+            wheel.delta = ScrollDelta::Lines(point(0., -0.5));
+            wheel.modifiers.control = true;
+            cx.simulate_event(wheel.clone());
+            wheel.modifiers.control = false;
+            wheel.modifiers.platform = true;
+            cx.simulate_event(wheel.clone());
+            assert_eq!(body.offset(), 0.);
+            wheel.modifiers.platform = false;
+            cx.simulate_event(wheel.clone());
+            assert!(body.offset() > 0.);
+            // Windows maps Shift-wheel to horizontal lines before dispatch.
+            wheel.modifiers.shift = true;
+            wheel.delta = ScrollDelta::Lines(point(if rtl { -0.5 } else { 0.5 }, 0.));
+            cx.simulate_event(wheel);
+            assert_eq!(body.offset(), 0.);
+            let mut diagonal = scroll(y, 10.);
+            diagonal.delta = ScrollDelta::Pixels(point(px(if rtl { 10. } else { -10. }), px(-25.)));
+            cx.simulate_event(diagonal);
+            assert_eq!(body.offset(), 10.);
+            cx.simulate_event(scroll(y, -10.));
             cx.simulate_event(scroll(y, 20.));
             assert_eq!(body.0.borrow().offset, 20.);
             assert_eq!(strip.0.borrow().offset, 0.);
@@ -376,6 +465,8 @@ mod tests {
             };
             cx.simulate_click(near(-3.), Default::default());
             assert_eq!(clicks.get(), 0, "{mask:?} {scale} {rtl}");
+            assert_eq!(body.offset(), 0.);
+            cx.simulate_event(scroll(y, 20.));
             cx.simulate_click(near(3.), Default::default());
             assert_eq!(clicks.get(), 1);
             cx.update(|w, app| {
@@ -395,7 +486,7 @@ mod tests {
             });
             cx.run_until_parked();
             assert_eq!(body.0.borrow().offset, 0.);
-            assert_eq!(strip.0.borrow().offset, strip.0.borrow().limit);
+            assert_eq!(strip.0.borrow().offset, strip.0.borrow().axis.limit);
             cx.simulate_resize(size(px(1000.), px(220.)));
             cx.run_until_parked();
             assert_eq!(strip.0.borrow().offset, 0.);
@@ -406,19 +497,160 @@ mod tests {
     fn reveal_is_minimal_and_only_repeats_for_changed_geometry_or_focus() {
         let mut state = State::default();
         let target = |x, width| Some((Target::Tab("home".into()), Rect::new(x, 0., width, 32.)));
-        state.arrange(100., 300., target(115.25, 40.));
-        assert_eq!(state.offset, 55.25);
+        state.arrange(100., 300., 22., target(115.25, 40.));
+        assert_eq!(state.offset, 77.25);
         assert!(state.scroll(37.));
-        state.arrange(100., 300., target(115.25, 40.));
-        assert_eq!(state.offset, 92.25);
-        state.arrange(35., 300., target(115.25, 40.));
+        state.arrange(100., 300., 22., target(115.25, 40.));
+        assert_eq!(state.offset, 114.25);
+        state.arrange(35., 300., 22., target(115.25, 40.));
         assert_eq!(state.offset, 115.25);
-        state.arrange(0., 300., target(280., 20.));
+        state.arrange(0., 300., 22., target(280., 20.));
         assert!(!state.scroll(-100.));
-        state.arrange(70., 300., target(280., 20.));
+        state.arrange(70., 300., 22., target(280., 20.));
         assert_eq!(state.offset, 230.);
         assert!(!state.scroll(100.));
-        state.arrange(500., 300., None);
+        state.arrange(500., 300., 22., None);
         assert_eq!(state.offset, 0.);
+    }
+
+    #[test]
+    fn buttons_repeat_independently_and_cancel_without_focusing_or_invoking() {
+        use gpui::MouseButton::Left;
+        use std::time::Duration;
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let mut app = TestAppContext::single();
+            let (ribbon, cx) = app.add_window_view(|w, cx| {
+                let mut tabs: Vec<_> = (0..16)
+                    .map(|i| Tab::new(format!("tab{i}"), "Long header"))
+                    .collect();
+                let mut group = Group::new("group", "Commands");
+                group.items = (0..20)
+                    .map(|i| Placement::new(format!("item{i}"), "edit"))
+                    .collect();
+                tabs[0].groups.push(group);
+                let def = RibbonDraft {
+                    tabs,
+                    commands: vec![Command::new("edit", "Edit", CommandKind::Action)],
+                }
+                .build()
+                .unwrap();
+                Ribbon::new(
+                    RibbonSession::new(def),
+                    RibbonOptions::try_new("two", "Two")
+                        .unwrap()
+                        .diagnostics(true)
+                        .direction(direction),
+                    w,
+                    cx,
+                    |_, _, _| panic!("scroll fired a command"),
+                )
+            });
+            cx.simulate_resize(size(px(200.), px(220.)));
+            cx.simulate_accessibility_activation();
+            cx.update(|w, _| w.activate_window());
+            cx.update(|w, a| ribbon.update(a, |r, cx| assert!(r.focus_entry(w, cx))));
+            cx.run_until_parked();
+            let (strip, body, warm) = cx.update(|w, a| {
+                w.draw(a).clear(a);
+                let r = ribbon.read(a);
+                let tree = w.debug_a11y_tree_json().unwrap();
+                assert!(
+                    tree.contains("Scroll tabs forward") && tree.contains("Scroll ribbon forward"),
+                    "{tree}"
+                );
+                assert!(!tree.contains("backward"));
+                (r.strip.clone(), r.body.clone(), r.diagnostics().unwrap())
+            });
+            let end = |row: &Scroll| {
+                let b = row.0.borrow().bounds;
+                point(
+                    if direction == Direction::Rtl {
+                        b.left() + px(10.)
+                    } else {
+                        b.right() - px(10.)
+                    },
+                    b.center().y,
+                )
+            };
+            let tick = |cx: &mut gpui::VisualTestContext, ms| {
+                cx.executor().advance_clock(Duration::from_millis(ms));
+                cx.run_until_parked();
+            };
+            let button = end(&body);
+            cx.simulate_mouse_move(button, None, Default::default());
+            cx.simulate_mouse_down(button, Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(body.offset(), 72.);
+            assert!(body.holding());
+            tick(cx, 299);
+            assert_eq!(body.offset(), 72.);
+            tick(cx, 1);
+            assert_eq!(body.offset(), 144.);
+            tick(cx, 60);
+            assert_eq!(body.offset(), 216.);
+            cx.simulate_mouse_move(end(&strip), Left, Default::default());
+            cx.simulate_mouse_move(button, Left, Default::default());
+            tick(cx, 500);
+            cx.simulate_mouse_up(button, Left, Default::default());
+            assert_eq!((strip.offset(), body.offset()), (0., 216.));
+            cx.simulate_click(end(&strip), Default::default());
+            tick(cx, 500);
+            assert_eq!((strip.offset(), body.offset()), (72., 216.));
+            cx.update(|w, a| {
+                let r = ribbon.read(a);
+                assert!(r.handles[&Target::Tab("tab0".into())].is_focused(w));
+                let tree = w.debug_a11y_tree_json().unwrap();
+                assert!(
+                    tree.contains("Scroll tabs backward")
+                        && tree.contains("Scroll ribbon backward")
+                );
+            });
+            for interruption in 0..4 {
+                let p = end(&strip);
+                cx.simulate_mouse_move(p, None, Default::default());
+                cx.simulate_mouse_down(p, Left, Default::default());
+                cx.run_until_parked();
+                assert!(strip.holding());
+                match interruption {
+                    0 => cx.simulate_keystrokes("escape"),
+                    1 => cx.update(|_, a| ribbon.update(a, |r, cx| assert!(r.cancel_press(cx)))),
+                    2 => cx.simulate_resize(size(px(201.), px(220.))),
+                    _ => cx.update(|w, a| ribbon.update(a, |r, cx| r.set_suspended(true, w, cx))),
+                }
+                cx.run_until_parked();
+                let x = strip.offset();
+                assert!(!strip.holding());
+                tick(cx, 400);
+                assert_eq!(strip.offset(), x);
+                cx.simulate_mouse_up(p, Left, Default::default());
+            }
+            cx.update(|w, a| ribbon.update(a, |r, cx| r.set_suspended(false, w, cx)));
+            cx.run_until_parked();
+            let p = end(&strip);
+            cx.simulate_mouse_move(p, None, Default::default());
+            cx.simulate_mouse_down(p, Left, Default::default());
+            // A missed up must eventually stop scheduling work.
+            for _ in 0..40 {
+                tick(cx, 300);
+            }
+            assert_eq!(strip.offset(), strip.0.borrow().axis.limit);
+            assert!(!strip.holding());
+            cx.simulate_mouse_up(p, Left, Default::default());
+            let last = strip.offset();
+            let p = end(&body);
+            cx.simulate_mouse_down(p, Left, Default::default());
+            assert!(body.holding());
+            cx.deactivate_window();
+            tick(cx, 500);
+            assert!(!body.holding());
+            assert_eq!(last, strip.offset());
+            cx.update(|_, a| {
+                let stats = ribbon.read(a).diagnostics().unwrap();
+                assert_eq!(
+                    (stats.requests, stats.projections, stats.handles),
+                    (warm.requests, warm.projections, warm.handles)
+                );
+            });
+        }
     }
 }

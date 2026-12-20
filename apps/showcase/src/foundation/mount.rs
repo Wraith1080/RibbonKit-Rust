@@ -275,7 +275,11 @@ impl Foundation {
         self.ribbon
             .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
         for (option, expected) in [
-            (Setting::Adaptive, scene.contains("-inline-")),
+            (
+                Setting::Adaptive,
+                scene.contains("-inline-") || scene.contains("-scroll-"),
+            ),
+            (Setting::Narrow, scene.contains("-scroll-")),
             (Setting::Touch, touch),
             (Setting::Direction, scene.ends_with("-rtl")),
             (Setting::Check, dark),
@@ -292,6 +296,7 @@ impl Foundation {
             self.demo.width = match scene {
                 "light-inline-full" => PreviewWidth::Full,
                 "light-inline-step" => PreviewWidth::Step,
+                _ if self.demo.narrow => PreviewWidth::Auto,
                 _ => PreviewWidth::Minimum,
             };
         }

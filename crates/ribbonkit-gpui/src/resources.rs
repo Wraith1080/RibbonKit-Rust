@@ -3,6 +3,25 @@ use ribbonkit_core::{ControlSize, Label, Placement, Target};
 use ribbonkit_themes::{Direction, Office2024, Theme};
 use std::{collections::HashMap, fmt, fmt::Write};
 
+/// Logical scroll actions. Start is on the right in RTL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollAction {
+    StripStart,
+    StripEnd,
+    BodyStart,
+    BodyEnd,
+}
+
+impl ScrollAction {
+    pub(super) fn start(self) -> bool {
+        matches!(self, Self::StripStart | Self::BodyStart)
+    }
+
+    pub(super) fn strip(self) -> bool {
+        matches!(self, Self::StripStart | Self::StripEnd)
+    }
+}
+
 /// Host-owned translations and trusted, versioned SVG asset paths.
 /// Empty overrides fall back to the authored content.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,6 +30,7 @@ pub struct RibbonResources {
     pub(super) tab_list_name: Option<SharedString>,
     text: HashMap<String, SharedString>,
     names: HashMap<Target, SharedString>,
+    scroll_names: HashMap<ScrollAction, SharedString>,
     icons: HashMap<String, SharedString>,
 }
 
@@ -26,6 +46,25 @@ impl RibbonResources {
 
     pub fn locale(&self) -> &str {
         &self.locale
+    }
+
+    /// Override the accessible name of a scroll button. Blank names use English.
+    pub fn scroll_name(mut self, action: ScrollAction, name: impl Into<SharedString>) -> Self {
+        self.scroll_names.insert(action, name.into());
+        self
+    }
+
+    pub(super) fn scroll_label(&self, action: ScrollAction) -> SharedString {
+        self.scroll_names
+            .get(&action)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| match action {
+                ScrollAction::StripStart => "Scroll tabs backward".into(),
+                ScrollAction::StripEnd => "Scroll tabs forward".into(),
+                ScrollAction::BodyStart => "Scroll ribbon backward".into(),
+                ScrollAction::BodyEnd => "Scroll ribbon forward".into(),
+            })
     }
 
     /// Optional localized name for the tab strip, separate from the ribbon name.
