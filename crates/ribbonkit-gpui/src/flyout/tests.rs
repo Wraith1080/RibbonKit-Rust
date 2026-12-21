@@ -72,6 +72,8 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
         Suspend,
         Reopen,
         Switch,
+        ReopenBody,
+        RestoreDock,
     }
     for change in [
         Change::Disable,
@@ -81,6 +83,8 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
         Change::Suspend,
         Change::Reopen,
         Change::Switch,
+        Change::ReopenBody,
+        Change::RestoreDock,
     ] {
         let mut app = TestAppContext::single();
         let clicks = Rc::new(Cell::new(0));
@@ -121,6 +125,15 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
                                     assert!(r.open_group(&"one".into(), w, cx));
                                 }
                                 Change::Switch => assert!(r.open_group(&"two".into(), w, cx)),
+                                Change::ReopenBody => {
+                                    assert!(r.close_temporary_body(w, cx));
+                                    assert!(r.open_temporary_body("home".into(), w, cx));
+                                    assert!(r.open_group(&"one".into(), w, cx));
+                                }
+                                Change::RestoreDock => {
+                                    assert!(r.set_minimized(false, w, cx));
+                                    assert!(r.open_group(&"two".into(), w, cx));
+                                }
                             }
                         })
                         .unwrap();
@@ -129,7 +142,15 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
         });
         cx.simulate_resize(size(px(240.), px(410.)));
         draw(cx);
-        cx.update(|w, a| ribbon.update(a, |r, cx| assert!(r.open_group(&"one".into(), w, cx))));
+        cx.update(|w, a| {
+            ribbon.update(a, |r, cx| {
+                if matches!(change, Change::ReopenBody | Change::RestoreDock) {
+                    assert!(r.set_minimized(true, w, cx));
+                    assert!(r.open_temporary_body("home".into(), w, cx));
+                }
+                assert!(r.open_group(&"one".into(), w, cx));
+            })
+        });
         draw(cx);
         let hit = cx.update(|w, a| {
             let r = ribbon.read(a);
@@ -150,8 +171,8 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
             let r = ribbon.read(a);
             assert_eq!(clicks.get(), 1, "{change:?}");
             let expected = match change {
-                Change::Reopen => Some("one"),
-                Change::Switch => Some("two"),
+                Change::Reopen | Change::ReopenBody => Some("one"),
+                Change::Switch | Change::RestoreDock => Some("two"),
                 _ => None,
             };
             assert_eq!(
@@ -162,11 +183,76 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
             if matches!(change, Change::Disable | Change::Hide) {
                 assert!(r.handles[&Target::Group("two".into())].is_focused(w));
             }
-            if !matches!(change, Change::Reopen) {
+            assert_eq!(
+                r.is_temporary_body_open(),
+                matches!(change, Change::ReopenBody)
+            );
+            if !matches!(change, Change::Reopen | Change::ReopenBody) {
                 assert!(!Ribbon::activate_placement(&ribbon, "one0".into(), w, a));
             }
         });
     }
+}
+
+#[test]
+fn minimized_surfaces_settle_and_deactivation_cancels_nested_input() {
+    let mut app = TestAppContext::single();
+    let (ribbon, cx) = app.add_window_view(|w, cx| {
+        Ribbon::new(
+            RibbonSession::new(draft().build().unwrap()),
+            RibbonOptions::try_new("test", "Test")
+                .unwrap()
+                .minimizable(true)
+                .diagnostics(true),
+            w,
+            cx,
+            |_, _, _| panic!("deactivation must cancel the command"),
+        )
+    });
+    cx.simulate_resize(size(px(240.), px(410.)));
+    cx.update(|w, a| {
+        w.activate_window();
+        ribbon.update(a, |r, cx| {
+            assert!(r.is_minimizable());
+            assert!(r.set_minimized(true, w, cx));
+        });
+    });
+    let idle = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let stats = cx.update(|_, a| ribbon.read(a).diagnostics().unwrap());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|_, a| assert_eq!(ribbon.read(a).diagnostics().unwrap(), stats));
+        stats.handles
+    };
+    let closed = idle(cx);
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            assert!(r.open_temporary_body("home".into(), w, cx))
+        })
+    });
+    let parent = idle(cx);
+    assert!(parent > closed);
+    cx.simulate_keystrokes("down");
+    assert!(idle(cx) > parent);
+    let hit = cx.update(|_, a| {
+        let f = ribbon.read(a).groups.open.as_ref().unwrap();
+        f.scroll
+            .anchor(f.content.items[0].target, 0., false)
+            .center()
+    });
+    cx.simulate_mouse_down(hit, MouseButton::Left, Default::default());
+    cx.update(|_, a| assert!(ribbon.read(a).press.is_some()));
+    cx.deactivate_window();
+    cx.simulate_mouse_up(hit, MouseButton::Left, Default::default());
+    assert_eq!(idle(cx), closed);
+    cx.update(|w, a| {
+        let r = ribbon.read(a);
+        assert!(r.is_minimized() && !r.is_temporary_body_open());
+        assert!(r.open_group_id().is_none() && r.press.is_none());
+        assert!(r.focused_target(w).is_none());
+    });
 }
 
 #[test]

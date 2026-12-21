@@ -81,6 +81,20 @@ impl Measure for Host {
     }
 }
 
+#[test]
+fn office_2024_minimize_chrome_uses_density_targets_and_no_divider() {
+    for (density, size) in [(Compact, Size::new(24., 22.)), (Touch, Size::new(44., 44.))] {
+        let m = metrics(density);
+        assert_eq!(m.minimize_button(), size);
+        let margin = m.minimize_margin();
+        assert_eq!(
+            (margin.start, margin.top, margin.end, margin.bottom),
+            (0., 6., 8., 0.)
+        );
+        assert_eq!(m.minimized_divider_height(), 0.);
+    }
+}
+
 fn metrics(density: Density) -> Metrics {
     *Office2024 {
         density,

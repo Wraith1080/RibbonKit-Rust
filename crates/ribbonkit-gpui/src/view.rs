@@ -224,10 +224,9 @@ impl Ribbon {
         };
         let pressed = matches!(key, Target::Group(id) if self.open_group_id() == Some(id))
             || self.keyboard_focus.as_ref() == Some(key)
-                && self
-                    .press
-                    .as_ref()
-                    .is_some_and(|a| &a.target == key && a.button != crate::input::Press::Mouse);
+                && self.press.as_ref().is_some_and(|a| {
+                    a.target.as_ref() == Some(key) && a.button != crate::input::Press::Mouse
+                });
         ButtonState {
             checked,
             pressed,
@@ -241,10 +240,9 @@ impl Ribbon {
         let fill = colors.button_layers(state).fill();
         // GPUI's group_active also responds to secondary buttons. Use the
         // armed primary route and the group's clipped hover area instead.
-        let held = self
-            .press
-            .as_ref()
-            .is_some_and(|a| &a.target == key && a.button == crate::input::Press::Mouse);
+        let held = self.press.as_ref().is_some_and(|a| {
+            a.target.as_ref() == Some(key) && a.button == crate::input::Press::Mouse
+        });
         let hover = ink(if held { colors.pressed } else { colors.hover });
         let group = &self.view.nodes[key].id;
         self.place(rect, target)
@@ -467,7 +465,10 @@ impl Ribbon {
                 if !anchor.contains(&event.position)
                     && r.groups.open.as_ref().is_some_and(|f| f.epoch == epoch)
                 {
-                    r.close_flyout(false, w, cx);
+                    // Parent chrome can consume this press without taking focus.
+                    // Keep focus inside a temporary body until its own outside
+                    // handler or the actual recipient takes over.
+                    r.close_flyout(r.is_temporary_body_open(), w, cx);
                 }
             }));
         let mut result = Control::new(panel, true);
@@ -507,6 +508,7 @@ impl Ribbon {
         &self,
         id: &gpui::SharedString,
         focused: Option<&Target>,
+        height: f32,
         cx: &Context<Self>,
     ) -> Control {
         let theme = &self.options.theme;
@@ -515,12 +517,7 @@ impl Ribbon {
         let m = theme.metrics();
         let tab = Target::Tab(self.session.selected_tab().unwrap().clone());
         let enabled = self.session.state(&tab).unwrap().enabled;
-        let parent = Rect::new(
-            0.,
-            layout.strip.height,
-            layout.body.width,
-            layout.body.height,
-        );
+        let parent = Rect::new(0., layout.strip.height, layout.body.width, height);
         let frame = m.frame(layout, layout.body.width);
         let button = div()
             .id(id.clone())
@@ -530,7 +527,7 @@ impl Ribbon {
             .relative()
             .flex_none()
             .w_full()
-            .h(px(layout.body.height))
+            .h(px(height))
             .overflow_hidden();
         let mut content = div();
         let mut reveal = None;
@@ -554,10 +551,110 @@ impl Ribbon {
         Control::new(
             button.child(
                 self.body
-                    .viewport(content, frame.row, parent, reveal, self, cx),
+                    .viewport(content, frame.row, parent, reveal, self, cx)
+                    .h(px((frame.row.height + height - layout.body.height).max(0.))),
             ),
             enabled,
         )
+    }
+
+    pub(super) fn temporary_panel(
+        &self,
+        dock: gpui::Bounds<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        focused: Option<&Target>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let epoch = self.temporary_epoch().unwrap();
+        let layout = &self.view.layout;
+        let m = self.options.theme.metrics();
+        let height = f32::from(bounds.size.height);
+        let mut card = m.frame(layout, layout.body.width).card;
+        card.top -= layout.strip.height;
+        card.height = (card.height + height - layout.body.height).max(0.);
+        let id = self.view.panel.as_ref().unwrap();
+        let mut panel = self.panel(id, focused, height, cx);
+        panel.language = self.options.resources.language();
+        let owner = cx.weak_entity();
+        let focus = focused.cloned();
+        div()
+            .id(format!("{id}/temporary/{epoch}"))
+            .relative()
+            .size_full()
+            .occlude()
+            .child(self.body_card(card))
+            .child(panel)
+            .when(self.groups.open.is_some(), |d| {
+                d.child(
+                    gpui::canvas(
+                        move |_, w, a| crate::fitting::defer_flyout(&owner, focus.as_ref(), w, a),
+                        |_, _, _, _| {},
+                    )
+                    .absolute(),
+                )
+            })
+            .on_mouse_down_out(cx.listener(move |r, event: &gpui::MouseDownEvent, w, cx| {
+                if r.temporary_epoch() == Some(epoch)
+                    && !dock.contains(&event.position)
+                    && !r
+                        .groups
+                        .open
+                        .as_ref()
+                        .is_some_and(|f| f.bounds.contains(&event.position))
+                {
+                    r.dismiss_temporary(false, w, cx);
+                }
+            }))
+    }
+
+    fn minimize_button(&self, handle: &gpui::FocusHandle, cx: &Context<Self>) -> Control {
+        const UP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 4.5 4.5 1 8 4.5" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+        let mini = self.is_minimized();
+        let options = &self.options;
+        let c = options.theme.colors();
+        let m = options.theme.metrics();
+        let size = m.minimize_button();
+        let margin = m.minimize_margin();
+        let top = (self.view.layout.strip.height - size.height + margin.top - margin.bottom) / 2.;
+        let button = div()
+            .id(options.ids.minimize.clone())
+            .accessibility_id(options.ids.minimize.clone())
+            .role(Role::Button)
+            .aria_label(options.resources.minimize_label(mini))
+            .aria_toggled(if mini { Toggled::True } else { Toggled::False })
+            .track_focus(handle)
+            .absolute()
+            .top(px(top.max(0.)))
+            .when(options.direction == Direction::Rtl, |d| {
+                d.left(px(margin.end))
+            })
+            .when(options.direction == Direction::Ltr, |d| {
+                d.right(px(margin.end))
+            })
+            .w(px(size.width))
+            .h(px(size.height))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(m.control_radius))
+            .hover(move |s| s.bg(ink(c.hover)))
+            .when(
+                self.press.as_ref().is_some_and(|a| a.target.is_none()),
+                |d| d.bg(ink(c.pressed)),
+            )
+            .focus_visible(move |s| {
+                s.border(px(m.focus_width))
+                    .border_color(ink(c.focus_ink(c.tab_strip)))
+            })
+            .child(
+                svg()
+                    .data(if mini { DOWN } else { UP })
+                    .w(px(9.))
+                    .h(px(5.5))
+                    .text_color(ink(c.primary_text)),
+            );
+        Control::new(self.bind_minimize(button, cx), true)
     }
 }
 
@@ -570,15 +667,25 @@ impl Render for Ribbon {
             stats.last_render = Some(std::time::Instant::now());
         }
         let focused = self.focused_target(window);
+        if self.is_temporary_body_open()
+            && focused.is_none()
+            && !self
+                .minimize
+                .toggle
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
+        {
+            self.dismiss_temporary(false, window, cx);
+        }
         self.keyboard_focus = if window.last_input_was_keyboard() {
             focused.clone()
         } else {
             None
         };
-        if self.view.inline.is_some() {
+        if self.view.inline.is_some() || self.is_minimized() {
             return crate::fitting::FittedRibbon {
                 ribbon: cx.weak_entity(),
-                height: px(self.view.layout.height()),
+                height: px(self.dock_height()),
                 focused,
             }
             .into_any_element();
@@ -594,6 +701,15 @@ impl Ribbon {
         let colors = options.theme.colors();
         let parent = Rect::new(0., 0., layout.strip.width, layout.strip.height);
         let frame = options.theme.metrics().frame(layout, layout.strip.width);
+        let toggle = self
+            .minimize
+            .toggle
+            .as_ref()
+            .filter(|_| !layout.headers.is_empty());
+        let reserve = toggle.map_or(0., |_| {
+            let m = options.theme.metrics();
+            m.minimize_button().width + m.minimize_margin().end
+        });
         let header = self
             .header_anchor
             .update(focused, self.session.selected_tab(), &self.strip);
@@ -620,7 +736,14 @@ impl Ribbon {
             })
             .relative()
             .flex_none()
-            .w_full()
+            .when(reserve == 0., |d| d.w_full())
+            .when(reserve > 0., |d| {
+                if options.direction == Direction::Rtl {
+                    d.ml(px(reserve))
+                } else {
+                    d.mr(px(reserve))
+                }
+            })
             .h(px(layout.strip.height))
             .overflow_hidden()
             .child(
@@ -664,7 +787,7 @@ impl Ribbon {
             .flex_col()
             .flex_none()
             .w_full()
-            .h(px(layout.height()))
+            .h(px(self.dock_height()))
             .bg(ink(colors.surround))
             .when(colors.tab_strip != colors.surround, |root| {
                 root.child(
@@ -676,13 +799,17 @@ impl Ribbon {
                         .bg(ink(colors.tab_strip)),
                 )
             })
-            .when(self.view.panel.is_some(), |root| {
+            .when(!self.is_minimized() && self.view.panel.is_some(), |root| {
                 root.child(self.body_card(frame.card))
             })
             .child(strip)
-            .when_some(self.view.panel.as_ref(), |root, id| {
-                root.child(self.panel(id, focused, cx))
-            });
+            .when_some(toggle, |root, handle| {
+                root.child(self.minimize_button(handle, cx))
+            })
+            .when_some(
+                self.view.panel.as_ref().filter(|_| !self.is_minimized()),
+                |root, id| root.child(self.panel(id, focused, layout.body.height, cx)),
+            );
         let mut root = Control::new(root, true);
         root.language = options.resources.language();
         root

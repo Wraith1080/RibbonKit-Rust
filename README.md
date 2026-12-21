@@ -22,7 +22,9 @@ Use `theme.metrics().measure_classic(&session, &mut measurer)?` to measure the s
 
 The GPUI ribbon fits adaptive tabs to the width their parent gives them. `Collapse` can replace a group with one named button. `ResizeThenCollapse` tries smaller inline sizes first. Set `Group.collapsed_icon` to an optional asset key registered with `RibbonResources::icon`. Fixed definitions keep their original layout. See [live fitting](docs/m3.md#gpui-width-and-lifetime-proof) and the [public GPUI tests](crates/ribbonkit-gpui/tests/consumer.rs).
 
-Use [Ribbon::open_group](crates/ribbonkit-gpui/src/flyout.rs) on an enabled collapsed group after layout. `open_group_id()` identifies the active group and `close_group` dismisses it. The full commands and launcher use the same session, IDs and activation sink. `focus_placement` and `activate_placement` return false for a closed group's children. Address a command directly in the host for an application shortcut.
+Use [Ribbon::open_group](crates/ribbonkit-gpui/src/flyout.rs) on an enabled collapsed group after layout. `open_group_id()` identifies the active group and `close_group` dismisses it. The full commands and launcher use the same session, IDs and activation sink. `focus_placement` and `activate_placement` return false for children of a closed group or a closed minimized body. Address a command directly in the host for an application shortcut.
+
+Enable the [minimize toggle and header double-click](crates/ribbonkit-gpui/src/minimized.rs) with `RibbonOptions::minimizable(true)` or `Ribbon::set_minimizable`. Both gestures default to off. A host can always call `set_minimized` and read `is_minimized()`. Only a persistent change emits `MinimizedChanged`. While minimized, `select_tab` changes selection without opening the panel. Use `open_temporary_body`, `is_temporary_body_open()` and `close_temporary_body` for the temporary panel. Localize both actions with `RibbonResources::minimize_names`.
 
 ## Mount the GPUI ribbon
 
@@ -91,6 +93,8 @@ Try the small Bold icon in Favorites, the larger Bold in Font and the launcher b
 
 On Home, choose **Adaptive** and click **Width** three times to reach **Collapsed**. Open **Font** and toggle Bold twice. Its copy in Favorites updates each time. Escape returns to the opener. Open **Clipboard** and try Copy, then reopen it and try the launcher. Both dismiss the flyout. Only Copy executes a command.
 
+Double-click **Home** or click the up chevron at the end of the tab strip to minimize. Click **Home** once to reopen it over the editor. Open **Font**, toggle Bold and press Escape twice. The first Escape closes Font and the second closes the temporary body. Press Down to enter again. Copy and the Clipboard launcher each dismiss both panels. Double-click **Home** again to restore the dock.
+
 Enter, Space or Down enters at the first eligible command. Up enters at the last. Tab and Shift+Tab cycle within the flyout. Try arrow keys, Home and End, then widen the editor while a command has focus. **Inline only** restores the earlier resize and scroll example. **Inspect** shows viewport and extent, group tiers (F, I, S, C for Full, Intermediate, Smallest and Collapsed), offsets and clicks. Click again to refresh. Toggle **Adaptive** off to return to the fixed sample.
 
 Choose **Adaptive → Narrow** to constrain the ribbon to 224 logical pixels and overflow both rows. Click or hold a chevron on the tab strip, then do the same in the ribbon body. Only that row moves. Try the wheel, Shift-wheel or horizontal pan, then use the keyboard to reveal a command. Switch on **RTL** and **Touch** together. Switching tabs resets the body to its logical start.
@@ -122,9 +126,9 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --offline --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 72 images under `artifacts/foundation` cover seven fixed and ten adaptive scenes at four scales, plus four narrow pointer states at 125%. The new scenes show light Compact LTR and dark Touch RTL before and after opening a group with keyboard focus.
+Use `cargo run --offline --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 88 images under `artifacts/foundation` cover seven fixed and fourteen adaptive scenes at four scales, plus four narrow pointer states at 125%. The minimized scenes show light Compact LTR and dark Touch RTL with the temporary panel closed and open, including a nested Clipboard flyout.
 
-On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the fixed and inline sequences, then verifies collapsed groups, focus return, stale providers, dismissal and click counts. Use `-Flyouts` for just the collapsed group checks. The script closes its test window when finished.
+On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the fixed and inline sequences, then verifies collapsed groups, minimization, focus return, stale providers, dismissal and click counts. Use `-Flyouts` or `-Minimized` to run either set of checks separately. The script closes its test window when finished.
 
 ```powershell
 .\scripts\Use-Workspace.ps1

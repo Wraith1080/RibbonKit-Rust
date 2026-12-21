@@ -52,6 +52,7 @@ pub struct Ribbon {
     pub(super) body: Scroll,
     pub(super) motion: Motion,
     pub(super) groups: crate::flyout::Groups,
+    pub(super) minimize: crate::minimized::Minimize,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
     pub(super) entry: Option<Target>,
@@ -75,6 +76,7 @@ impl Ribbon {
         let mut cache = TextCache::new(options.diagnostics);
         let view = Presentation::new(&session, &options, &icons, window, &mut cache);
         let mut this = Self {
+            minimize: crate::minimized::Minimize::new(options.minimizable, cx),
             session,
             options,
             icons,
@@ -96,6 +98,7 @@ impl Ribbon {
         this.reconcile_focus(None, window, cx);
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
+                this.dismiss_temporary(false, w, cx);
                 this.close_flyout(false, w, cx);
                 this.cancel_press(cx);
                 this.strip.interrupt();
@@ -115,8 +118,8 @@ impl Ribbon {
         self.cache.stats.map(|stats| RibbonDiagnostics {
             motion_requests: self.motion.requests.get(),
             arrangements: self.strip.arrangements() + self.body.arrangements(),
-            handles: self.handles.len(),
-            body_clipped: self.view.panel.is_some() && self.body.clipped(),
+            handles: self.handles.len() + usize::from(self.minimize.toggle.is_some()),
+            body_clipped: self.body_visible() && self.body.clipped(),
             ..stats
         })
     }
@@ -170,6 +173,7 @@ impl Ribbon {
         cx: &mut Context<Self>,
     ) {
         let previous = self.session.selected_tab().cloned();
+        self.dismiss_temporary(true, window, cx);
         self.close_flyout(true, window, cx);
         self.groups.remembered.clear();
         self.session.replace_definition(definition);
@@ -252,13 +256,21 @@ impl Ribbon {
         }
         self.suspended = value;
         if value {
+            self.dismiss_temporary(false, window, cx);
             self.close_flyout(false, window, cx);
         }
         if value && let Some(inline) = &mut self.view.inline {
             inline.suspend();
         }
         self.invalidate_input();
-        if value && self.handles.values().any(|h| h.is_focused(window)) {
+        if value
+            && (self.handles.values().any(|h| h.is_focused(window))
+                || self
+                    .minimize
+                    .toggle
+                    .as_ref()
+                    .is_some_and(|h| h.is_focused(window)))
+        {
             self.exit(window, cx);
         }
         cx.notify();

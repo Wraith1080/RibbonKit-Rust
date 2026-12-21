@@ -6,6 +6,7 @@ param(
     [string]$ExpectedAdapter,
     [switch]$Native,
     [switch]$Flyouts,
+    [switch]$Minimized,
     [switch]$Accessibility
 )
 
@@ -60,7 +61,7 @@ function Find-FoundationNode([string]$Id) {
         $value = "rk/foundation/tab/$Id"
     } elseif ($Id -match '^(bold|paste|font|view|clipboard|editing)\.') {
         $value = "rk/foundation/placement/$Id"
-    } elseif ($Id -in 'strip', 'root' -or $Id -match '^(scroll|group-opener|flyout)/') {
+    } elseif ($Id -in 'strip', 'root', 'minimize' -or $Id -match '^(scroll|group-opener|flyout)/') {
         $value = "rk/foundation/$Id"
     } elseif ($Id -like 'group.*') {
         $value = "rk/foundation/group/$Id"
@@ -537,6 +538,119 @@ function Assert-Flyouts([int]$Base, [bool]$Checked) {
     Write-Output 'Collapsed groups, focus return, Toggle, ExpandCollapse, outside press and four clicks verified'
 }
 
+function Assert-Minimized([int]$Base, [bool]$Checked, [int]$extraClicks) {
+    Invoke-FoundationControl adaptive
+    foreach ($step in 1..3) { Invoke-FoundationControl width }
+    $scope = [Windows.Automation.TreeScope]::Descendants
+    $panel = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'rk/foundation/panel/tab.home')
+    $full = (Find-FoundationNode root).Current.BoundingRectangle.Height
+    $restore = if ($boldName -eq 'Bold') { 'Restore ribbon' } else { 'Pulihkan pita' }
+    $minimize = if ($boldName -eq 'Bold') { 'Minimize ribbon' } else { 'Minimalkan pita' }
+    function Send-HeaderDoubleClick {
+        # GPUI counts primary downs using Windows' spatial and time thresholds.
+        $xy = Get-FoundationPoint tab.home
+        Send-ShowcaseMessage 0x200 0 $xy
+        Start-Sleep -Milliseconds 80
+        foreach ($click in 1..2) {
+            Send-ShowcaseMessage 0x201 1 $xy
+            Start-Sleep -Milliseconds 50
+            Send-ShowcaseMessage 0x202 0 $xy
+            Start-Sleep -Milliseconds 80
+        }
+    }
+    function Assert-Dock([bool]$Mini, [bool]$Open) {
+        Wait-FoundationState "minimized=$Mini temporary=$Open" {
+            $button = Find-FoundationNode minimize
+            $toggle = $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            $name = if ($Mini) { $restore } else { $minimize }
+            $dock = (Find-FoundationNode root).Current.BoundingRectangle
+            if ($button.Current.Name -ne $name -or !$button.Current.IsEnabled -or
+                ($toggle.Current.ToggleState.ToString() -eq 'On') -ne $Mini -or
+                ($dock.Height -lt $full) -ne $Mini -or
+                $window.FindAll($scope, $panel).Count -ne [int](!$Mini -or $Open)) {
+                throw "$($button.Current.Name) state=$($toggle.Current.ToggleState) dock=$dock full=$full panels=$($window.FindAll($scope, $panel).Count)"
+            }
+            if (!$Mini) { return $true }
+            $expand = (Find-FoundationNode tab.home).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if (($expand.Current.ExpandCollapseState.ToString() -eq 'Expanded') -ne $Open) { return $false }
+            !$Open -or [Math]::Abs((Find-FoundationNode panel.home).Current.BoundingRectangle.Top - $dock.Bottom) -le 1
+        }
+        Assert-RibbonSelection tab.home
+    }
+    Assert-Dock $false $false
+    Invoke-FoundationControl minimize
+    Assert-Dock $true $false
+    Invoke-FoundationControl tab.view
+    Assert-RibbonSelection tab.view
+    Invoke-FoundationControl tab.home
+    Assert-Dock $true $false
+    Send-FoundationClick tab.home
+    Assert-Dock $true $true
+    $stale = (Find-FoundationNode editing.find).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    Send-FoundationClick group-opener/group.font
+    Assert-GroupSurface font bold.primary $true
+    Send-FoundationClick bold.primary
+    Assert-FoundationState ($Base+1) bold.primary (!$Checked)
+    Invoke-FoundationControl bold.primary
+    Assert-FoundationState ($Base+2) bold.primary $Checked
+    Send-ShowcaseKey 27
+    Assert-GroupSurface font bold.primary $false
+    Assert-Dock $true $true
+    Send-ShowcaseKey 27
+    Assert-Dock $true $false
+    Send-ShowcaseKey 40 # Down on the returned header, then Enter on the opener
+    Assert-Dock $true $true
+    try { $stale.Invoke() } catch { Write-Output 'Previous temporary provider rejected after reopening' }
+    Send-ShowcaseKey 13
+    Assert-GroupSurface font bold.primary $true
+    Send-FoundationClick group-opener/group.clipboard
+    Assert-GroupSurface clipboard clipboard.launcher $true
+    Invoke-FoundationControl clipboard.launcher
+    $extraClicks++
+    Assert-Dock $true $false
+    Wait-FoundationState 'launcher dismissed both surfaces without execution' {
+        (Find-FoundationNode result).Current.Name -eq "$($Base+2) executions, last activation clipboard.launcher, checked $Checked, clicks $($Base+2+$extraClicks)"
+    }
+    (Find-FoundationNode tab.home).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Assert-Dock $true $true
+    (Find-FoundationNode tab.home).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+    Assert-Dock $true $false
+    Send-ShowcaseKey 32
+    Send-FoundationClick group-opener/group.clipboard
+    Assert-GroupSurface clipboard clipboard.copy $true
+    Send-FoundationClick clipboard.copy
+    Assert-Dock $true $false
+    Send-FoundationClick tab.home
+    Send-FoundationClick group-opener/group.font
+    Send-FoundationClick direction
+    Assert-Dock $true $false
+    if ((Find-FoundationNode minimize).Current.BoundingRectangle.Left -ge (Find-FoundationNode tab.home).Current.BoundingRectangle.Left) {
+        throw 'First outside click did not mirror the minimized strip'
+    }
+    Send-FoundationClick direction
+    Send-FoundationClick minimize
+    Assert-Dock $false $false
+    Send-HeaderDoubleClick
+    Assert-Dock $true $false
+    Invoke-FoundationControl width # Overflow
+    (Find-FoundationNode tab.home).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Assert-Dock $true $true
+    Send-FoundationClick 'scroll/body/end'
+    Wait-FoundationState 'temporary body can scroll back' {
+        (Find-FoundationNode 'scroll/body/start').Current.IsEnabled
+    }
+    Assert-Dock $true $true
+    Invoke-FoundationControl 'scroll/body/start'
+    Send-ShowcaseKey 27
+    Assert-Dock $true $false
+    Send-HeaderDoubleClick
+    Assert-Dock $false $false
+    Invoke-FoundationControl adaptive
+    Assert-FoundationState ($Base+3) clipboard.copy $Checked
+    Write-Output 'Minimize Toggle, double-click, SelectionItem, ExpandCollapse, scrolling, nested dismissal and four clicks verified'
+}
+
 function Test-FoundationInput {
     Invoke-FoundationControl Foundations
     $extraClicks = 0
@@ -633,6 +747,7 @@ function Test-FoundationInput {
     Write-Output 'Page switch retained the ribbon session and activation log'
     Assert-InlineRibbon
     Assert-Flyouts 18 $true
+    Assert-Minimized 21 $true 2
 }
 
 $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-showcase.exe"
@@ -666,6 +781,11 @@ try {
     }
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    elseif ($Minimized) {
+        Invoke-FoundationControl Foundations
+        $boldName = 'Bold'
+        Assert-Minimized 0 $false 0
+    }
     elseif ($Flyouts) {
         Invoke-FoundationControl Foundations
         $extraClicks = 0

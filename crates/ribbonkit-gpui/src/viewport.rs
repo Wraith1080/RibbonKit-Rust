@@ -186,6 +186,7 @@ impl Scroll {
     pub fn reset(&self) {
         let mut state = self.0.borrow_mut();
         state.offset = 0.;
+        state.vertical = 0.;
         state.glide = None;
         state.hold = None;
         state.reveal = None;
@@ -230,10 +231,13 @@ impl Scroll {
             .as_ref()
             .filter(|f| Rc::ptr_eq(&self.0, &f.scroll.0));
         let surface = flyout.map(|f| f.epoch);
+        let short_body = ribbon.is_temporary_body_open()
+            && Rc::ptr_eq(&self.0, &ribbon.body.0)
+            && parent.height < ribbon.view.layout.body.height;
         // A natural-size panel fits by construction. At fractional DPI
         // independently rounded padding edges can make its inner GPUI
         // box a pixel smaller. Only enable pan on client-constrained axes.
-        let (pan_x, pan_y) = flyout.map_or((true, false), |f| {
+        let (pan_x, pan_y) = flyout.map_or((true, short_body), |f| {
             let natural =
                 crate::flyout::geometry::natural_size(frame, ribbon.options.theme.metrics().flyout);
             (
@@ -272,9 +276,8 @@ impl Scroll {
                         -delta.x
                     };
                     let stopped = scroll.stop();
-                    let vertical = surface.is_some()
-                        && delta.x == px(0.)
-                        && scroll.0.borrow().vertical_limit > 0.;
+                    let vertical =
+                        pan_y && delta.x == px(0.) && scroll.0.borrow().vertical_limit > 0.;
                     let moved = if vertical {
                         scroll.0.borrow_mut().vertical_pan(distance.into())
                     } else {
@@ -307,7 +310,11 @@ impl Scroll {
                 armed: ribbon
                     .press
                     .as_ref()
-                    .filter(|p| Rc::ptr_eq(&self.0, &ribbon.viewport_for(&p.target).0))
+                    .filter(|p| {
+                        p.target
+                            .as_ref()
+                            .is_some_and(|t| Rc::ptr_eq(&self.0, &ribbon.viewport_for(t).0))
+                    })
                     .map(Rc::downgrade),
                 child: content.relative().size_full().into_any_element(),
                 scroll: self.clone(),
@@ -376,7 +383,7 @@ impl Element for Viewport {
             state.parent_clip = window.content_mask().bounds;
             state.bounds = bounds;
             state.origin = self.origin;
-            if self.surface.is_some() {
+            if self.surface.is_some() || self.height > 0. || state.vertical_limit > 0. {
                 if state.height != self.height || previous.0.size.height != bounds.size.height {
                     state.reveal = None;
                 }

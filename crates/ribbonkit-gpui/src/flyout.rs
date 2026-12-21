@@ -212,7 +212,11 @@ impl Ribbon {
                 }
             }
         }
-        if self.press.as_ref().is_some_and(|p| f.contains(&p.target)) {
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|p| p.target.as_ref().is_some_and(|t| f.contains(t)))
+        {
             self.press = None;
         }
         if owned {
@@ -248,7 +252,11 @@ impl Ribbon {
         };
         if f.bounds != bounds || f.anchor != anchor {
             f.scroll.interrupt();
-            if self.press.as_ref().is_some_and(|p| f.contains(&p.target)) {
+            if self
+                .press
+                .as_ref()
+                .is_some_and(|p| p.target.as_ref().is_some_and(|t| f.contains(t)))
+            {
                 self.press = None;
             }
         }

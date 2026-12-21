@@ -182,6 +182,9 @@ impl Ribbon {
             if self.close_flyout(true, window, cx) {
                 return true;
             }
+            if self.close_temporary_body(window, cx) {
+                return true;
+            }
             if matches!(current, Target::Placement(_) | Target::Group(_)) {
                 return self.focus_entry(window, cx);
             }
@@ -195,6 +198,9 @@ impl Ribbon {
             return false;
         };
         let next = match current {
+            Target::Tab(id) if self.is_minimized() && matches!(movement, Move::Down) => {
+                return self.open_temporary_body(id.clone(), window, cx);
+            }
             Target::Tab(_) if matches!(movement, Move::Down) => {
                 stops(self, &self.view.layout.groups, false)
                     .find(|s| self.handles.contains_key(&s.key))
@@ -236,6 +242,7 @@ impl Ribbon {
         cx: &mut App,
     ) {
         self.invalidate_input();
+        self.retire_invalid_body();
         let mut old = std::mem::take(&mut self.handles);
         let remeasured = previous.is_some();
         let previous = previous.unwrap_or(&self.view);
@@ -246,7 +253,9 @@ impl Ribbon {
                 matches!(t, Target::Placement(_) | Target::Group(_)) && handle.is_focused(window)
             });
         self.entry = None;
-        if let Some(inline) = &self.view.inline {
+        if self.body_visible()
+            && let Some(inline) = &self.view.inline
+        {
             let tab_enabled = self.session.selected_tab().is_some_and(|id| {
                 self.session
                     .state(&Target::Tab(id.clone()))
@@ -276,6 +285,9 @@ impl Ribbon {
         }
         let mut mounted = true;
         for target in &self.view.order {
+            if !self.body_visible() && !matches!(target, Target::Tab(_)) {
+                break;
+            }
             if let Target::Group(id) = target {
                 mounted = self.opener(id).is_none() || self.open_group_id() == Some(id);
                 continue;

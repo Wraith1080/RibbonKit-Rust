@@ -7,7 +7,7 @@ use ribbonkit_core::{
     Activation, Command, CommandHost, CommandId, CommandKind, ControlSize, Group, GroupLayout,
     Launcher, Placement, RibbonDefinition, RibbonDraft, RibbonSession, Tab, Target, Update,
 };
-use ribbonkit_gpui::{Ribbon, RibbonOptions, RibbonResources, SelectionChanged};
+use ribbonkit_gpui::{MinimizedChanged, Ribbon, RibbonOptions, RibbonResources, SelectionChanged};
 use ribbonkit_themes::{Direction, Office2024};
 use std::sync::Arc;
 
@@ -44,6 +44,7 @@ fn definition() -> Arc<RibbonDefinition> {
 struct Editor {
     ribbon: Entity<Ribbon>,
     selections: Vec<SelectionChanged>,
+    minimizations: Vec<bool>,
     clicks: Vec<String>,
     binding: &'static str,
     executions: Vec<&'static str>,
@@ -81,9 +82,14 @@ impl Editor {
             this.selections.push(event.clone());
         })
         .detach();
+        cx.subscribe(&ribbon, |this, _, event: &MinimizedChanged, _| {
+            this.minimizations.push(event.minimized);
+        })
+        .detach();
         Self {
             ribbon,
             selections: Vec::new(),
+            minimizations: Vec::new(),
             clicks: Vec::new(),
             binding: "original",
             executions: Vec::new(),
@@ -348,6 +354,158 @@ fn both_rows_share_a_clock_and_retire_replaced_frames_without_remeasuring() {
     cx.simulate_resize(size(px(1800.), px(250.)));
     let resized = frame(cx, 500);
     assert_eq!((resized.strip.offset, resized.body.offset), (0., 0.));
+}
+
+#[test]
+fn minimization_is_host_writable_and_distinct_from_selection_and_temporary_entry() {
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    cx.simulate_accessibility_activation();
+    let ribbon = cx.update(|w, a| {
+        w.activate_window();
+        w.draw(a).clear(a);
+        assert!(
+            !w.debug_a11y_tree_json()
+                .unwrap()
+                .contains("Minimize ribbon")
+        );
+        editor.read(a).ribbon.clone()
+    });
+    focus_first_item(&editor, cx);
+    let tree = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            w.debug_a11y_tree_json().unwrap()
+        })
+    };
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            assert!(!r.is_minimizable());
+            assert!(!r.open_temporary_body("tab.home".into(), w, cx));
+            assert!(r.set_minimized(true, w, cx));
+            assert!(!r.set_minimized(true, w, cx));
+            assert!(!r.open_temporary_body("missing".into(), w, cx));
+            assert!(r.set_minimizable(true, w, cx));
+            assert!(!r.set_minimizable(true, w, cx));
+            r.set_resources(
+                RibbonResources::new("id-ID").minimize_names(" ", "Pulihkan pita"),
+                w,
+                cx,
+            );
+        });
+        assert!(!Ribbon::focus_placement(
+            &ribbon,
+            "bold.primary".into(),
+            w,
+            a
+        ));
+        assert!(!Ribbon::activate_placement(
+            &ribbon,
+            "font.launcher".into(),
+            w,
+            a
+        ));
+    });
+    let closed = tree(cx);
+    assert!(closed.contains("Pulihkan pita") && !closed.contains("More font options"));
+    for key in ["enter", "space", "down"] {
+        if key == "down" {
+            cx.simulate_keystrokes(key);
+        } else {
+            edge(cx, key, true);
+            edge(cx, key, false);
+        }
+        let open = tree(cx);
+        assert_eq!(open.matches("More font options").count(), 1, "{key}");
+        cx.update(|w, a| {
+            ribbon.update(a, |r, cx| {
+                assert!(r.is_temporary_body_open() && r.is_minimized());
+                assert!(!r.set_minimized(true, w, cx));
+                assert!(r.is_temporary_body_open());
+            })
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!tree(cx).contains("More font options"));
+    }
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            assert!(r.open_temporary_body("tab.home".into(), w, cx));
+            assert!(r.select_tab("tab.view".into(), w, cx).unwrap());
+            assert!(!r.is_temporary_body_open());
+            assert!(r.select_tab("tab.home".into(), w, cx).unwrap());
+            assert!(!r.is_temporary_body_open());
+            assert!(r.open_temporary_body("tab.home".into(), w, cx));
+            r.set_suspended(true, w, cx);
+            assert!(!r.is_temporary_body_open());
+            assert!(!r.open_temporary_body("tab.home".into(), w, cx));
+            r.set_suspended(false, w, cx);
+            assert!(r.is_minimized());
+            assert!(r.set_minimized(false, w, cx));
+        });
+    });
+    assert!(tree(cx).contains("Minimize ribbon"));
+    cx.update(|_, a| {
+        let host = editor.read(a);
+        assert_eq!(host.minimizations, [true, false]);
+        assert_eq!(host.selections.len(), 2);
+        assert!(host.clicks.is_empty());
+    });
+}
+
+#[test]
+fn nested_toggles_keep_both_surfaces_and_the_event_only_launcher_closes_both() {
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    draft.tabs[0].groups[0].reduction = ribbonkit_core::GroupReduction::Collapse;
+    let (editor, cx) =
+        app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+    cx.simulate_resize(gpui::size(gpui::px(115.), gpui::px(430.)));
+    let ribbon = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let ribbon = editor.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| {
+            r.set_minimized(true, w, cx);
+            assert!(r.open_temporary_body("tab.home".into(), w, cx));
+        });
+        ribbon
+    });
+    let check = |cx: &mut VisualTestContext, body, group| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let r = ribbon.read(a);
+            assert!(r.is_minimized());
+            assert_eq!(r.is_temporary_body_open(), body);
+            assert_eq!(r.open_group_id().is_some(), group);
+        });
+    };
+    check(cx, true, false);
+    cx.simulate_keystrokes("down");
+    check(cx, true, true);
+    edge(cx, "space", true);
+    edge(cx, "space", false);
+    check(cx, true, true);
+    edge(cx, "enter", true);
+    cx.simulate_keystrokes("escape");
+    edge(cx, "enter", false);
+    check(cx, true, true);
+    cx.simulate_keystrokes("escape");
+    check(cx, true, false);
+    cx.simulate_keystrokes("escape");
+    check(cx, false, false);
+    cx.simulate_keystrokes("down up");
+    check(cx, true, true);
+    edge(cx, "enter", true);
+    edge(cx, "enter", false);
+    check(cx, false, false);
+    cx.update(|_, a| {
+        let host = editor.read(a);
+        assert_eq!(host.minimizations, [true]);
+        assert!(host.selections.is_empty());
+        assert_eq!(host.clicks, ["bold.primary", "font.launcher"]);
+        assert_eq!(host.executions, ["replacement"]);
+    });
 }
 
 #[test]

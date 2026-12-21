@@ -207,7 +207,7 @@ impl Ribbon {
     /// Read after prepaint. None for a fixed or suspended mount or before its first fit.
     pub fn inline_fit(&self) -> Option<RibbonFit> {
         let inline = self.view.inline.as_ref()?;
-        if self.suspended || !inline.arranged {
+        if self.suspended || !inline.arranged || !self.body_visible() {
             return None;
         }
         Some(RibbonFit {
@@ -275,44 +275,48 @@ impl Element for FittedRibbon {
             .ribbon
             .update(cx, |r, cx| {
                 let view = &mut r.view;
-                let inline = view.inline.as_mut()?;
-                inline.arranged = true;
-                // Collapse is terminal within a group's reduction sequence.
-                // In a single plan nested prefixes with the same collapsed
-                // count therefore have exactly the same mounted children.
-                let before = inline.collapsed.len();
-                if inline.fit(bounds, clip, &mut view.layout, &mut view.nodes) {
-                    if before != inline.collapsed.len() {
-                        r.reconcile_focus(None, window, cx);
-                        self.focused = r.focused_target(window);
-                        if window.last_input_was_keyboard() {
-                            r.keyboard_focus = self.focused.clone();
+                if let Some(inline) = view.inline.as_mut() {
+                    inline.arranged = true;
+                    // Collapse is terminal within a group's reduction sequence.
+                    // In a single plan nested prefixes with the same collapsed
+                    // count therefore have exactly the same mounted children.
+                    let before = inline.collapsed.len();
+                    if inline.fit(bounds, clip, &mut view.layout, &mut view.nodes) {
+                        if before != inline.collapsed.len() {
+                            r.reconcile_focus(None, window, cx);
+                            self.focused = r.focused_target(window);
+                            if window.last_input_was_keyboard() {
+                                r.keyboard_focus = self.focused.clone();
+                            }
+                        } else {
+                            r.invalidate_input();
                         }
-                    } else {
-                        r.invalidate_input();
                     }
                 }
-                Some(r.tree(self.focused.as_ref(), cx).into_any_element())
+                r.tree(self.focused.as_ref(), cx).into_any_element()
             })
-            .ok()??;
+            .ok()?;
         child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
         child.prepaint_at(bounds.origin, window, cx);
-        if self
-            .ribbon
-            .upgrade()
-            .is_some_and(|r| r.read(cx).groups.open.is_some())
-        {
-            let overlay = self
-                .ribbon
-                .update(cx, |r, cx| {
-                    r.arrange_flyout(self.focused.as_ref(), window, cx)
-                })
-                .ok()
-                .flatten();
-            if let Some((mut panel, bounds)) = overlay {
-                panel.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
-                window.defer_draw(panel, bounds.origin, 1, None);
+        let entity = self.ribbon.upgrade()?;
+        if entity.read(cx).is_temporary_body_open() {
+            let overlay = entity.update(cx, |r, cx| {
+                let Some(body) = r.temporary_bounds(bounds, clip, window) else {
+                    r.close_temporary_body(window, cx);
+                    return None;
+                };
+                Some((
+                    r.temporary_panel(bounds, body, self.focused.as_ref(), cx)
+                        .into_any_element(),
+                    body,
+                ))
+            });
+            if let Some((mut panel, body)) = overlay {
+                panel.layout_as_root(body.size.map(AvailableSpace::Definite), window, cx);
+                window.defer_draw(panel, body.origin, 1, None);
             }
+        } else if entity.read(cx).groups.open.is_some() {
+            defer_flyout(&self.ribbon, self.focused.as_ref(), window, cx);
         }
         Some(child)
     }
@@ -330,5 +334,21 @@ impl Element for FittedRibbon {
         if let Some(child) = child {
             child.paint(window, cx);
         }
+    }
+}
+
+pub(super) fn defer_flyout(
+    ribbon: &WeakEntity<Ribbon>,
+    focused: Option<&Target>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let overlay = ribbon
+        .update(cx, |r, cx| r.arrange_flyout(focused, window, cx))
+        .ok()
+        .flatten();
+    if let Some((mut panel, bounds)) = overlay {
+        panel.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+        window.defer_draw(panel, bounds.origin, 2, None);
     }
 }

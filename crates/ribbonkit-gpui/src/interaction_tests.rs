@@ -696,6 +696,202 @@ fn key_edges_cancel_and_repeat_without_extra_clicks() {
 }
 
 #[test]
+fn selected_header_pairs_single_and_double_clicks_and_rechecks_permission() {
+    use gpui::{MouseDownEvent, MouseUpEvent};
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 2));
+    let ribbon = cx.update(|w, a| {
+        let ribbon = host.read(a).ribbons[0].clone();
+        ribbon.update(a, |r, cx| r.set_minimizable(true, w, cx));
+        w.draw(a).clear(a);
+        ribbon
+    });
+    let position = cx.update(|_, a| {
+        let r = ribbon.read(a);
+        let header = r.view.layout.headers[0].target;
+        point(
+            px(header.start + header.width / 2.),
+            px(header.top + header.height / 2.),
+        )
+    });
+    let down = |cx: &mut VisualTestContext, click_count| {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+            click_count,
+            first_mouse: false,
+        });
+    };
+    let up = |cx: &mut VisualTestContext, click_count| {
+        cx.simulate_event(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+            click_count,
+        });
+    };
+    let check = |cx: &mut VisualTestContext, expected| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let r = ribbon.read(a);
+            assert_eq!((r.is_minimized(), r.is_temporary_body_open()), expected);
+            let pair = host.read(a);
+            assert!(!pair.ribbons[1].read(a).is_minimized());
+            assert!(pair.clicks.borrow().is_empty());
+            assert_eq!(pair.selections, 0);
+        });
+    };
+    cx.simulate_mouse_move(position, None, Default::default());
+    down(cx, 1);
+    up(cx, 1);
+    check(cx, (false, false));
+    down(cx, 2);
+    up(cx, 2);
+    check(cx, (true, false));
+    down(cx, 1);
+    check(cx, (true, false));
+    cx.simulate_keystrokes("escape");
+    up(cx, 1);
+    check(cx, (true, false));
+    down(cx, 1);
+    up(cx, 1);
+    check(cx, (true, true));
+    down(cx, 2);
+    up(cx, 2);
+    check(cx, (false, false));
+    down(cx, 2);
+    cx.update(|w, a| ribbon.update(a, |r, cx| r.set_minimizable(false, w, cx)));
+    up(cx, 2);
+    check(cx, (false, false));
+    down(cx, 2);
+    up(cx, 2);
+    check(cx, (false, false));
+}
+
+#[test]
+fn temporary_tab_order_resumes_at_the_dock_and_host_focus_is_never_stolen() {
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    let ribbon = cx.update(|w, a| {
+        let ribbon = host.read(a).ribbons[0].clone();
+        ribbon.update(a, |r, cx| {
+            r.set_minimizable(true, w, cx);
+            r.set_minimized(true, w, cx);
+            assert!(!r.open_temporary_body("hidden".into(), w, cx));
+            assert!(!r.open_temporary_body("disabled".into(), w, cx));
+            assert!(r.open_temporary_body("home".into(), w, cx));
+        });
+        ribbon
+    });
+    expect(cx, &ribbon, "bold");
+    cx.simulate_keystrokes("tab");
+    expect(cx, &ribbon, "top");
+    cx.simulate_keystrokes("shift-tab shift-tab");
+    expect(cx, &ribbon, "home");
+    cx.simulate_keystrokes("down");
+    expect(cx, &ribbon, "bold");
+    focus(cx, &ribbon, "paste");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    cx.update(|w, a| {
+        assert!(host.read(a).after.is_focused(w));
+        assert!(!ribbon.read(a).is_temporary_body_open());
+        ribbon.update(a, |r, cx| {
+            assert!(r.open_temporary_body("home".into(), w, cx))
+        });
+    });
+    expect(cx, &ribbon, "bold");
+    cx.update(|w, a| w.focus(&host.read(a).before.clone(), a));
+    cx.run_until_parked();
+    cx.update(|w, a| {
+        w.draw(a).clear(a);
+        assert!(!ribbon.read(a).is_temporary_body_open());
+        assert!(host.read(a).before.is_focused(w));
+    });
+    cx.simulate_keystrokes("tab tab");
+    cx.update(|w, a| {
+        assert!(
+            ribbon
+                .read(a)
+                .minimize
+                .toggle
+                .as_ref()
+                .unwrap()
+                .is_focused(w)
+        )
+    });
+    edge(cx, "space", true, false);
+    edge(cx, "space", false, false);
+    cx.update(|_, a| assert!(!ribbon.read(a).is_minimized()));
+}
+
+#[test]
+fn short_temporary_body_reveals_focus_and_repeated_openings_keep_the_cache_bounded() {
+    use gpui::{Bounds, size};
+    let mut app = TestAppContext::single();
+    let (host, cx) = app.add_window_view(|w, cx| Host::new(w, cx, 1));
+    cx.simulate_resize(size(px(164.), px(101.)));
+    let ribbon = cx.update(|w, a| {
+        let ribbon = host.read(a).ribbons[0].clone();
+        ribbon.update(a, |r, cx| assert!(r.set_minimized(true, w, cx)));
+        w.draw(a).clear(a);
+        ribbon
+    });
+    let closed = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let r = ribbon.read(a);
+            assert_eq!(r.scroll_state().body.bounds, Bounds::default());
+            let d = r.diagnostics().unwrap();
+            (d.entries, d.requests, d.handles, d.motion_requests)
+        })
+    };
+    let baseline = closed(cx);
+    for _ in 0..5 {
+        cx.update(|w, a| {
+            ribbon.update(a, |r, cx| {
+                assert!(r.open_temporary_body("home".into(), w, cx));
+            })
+        });
+        expect(cx, &ribbon, "bold");
+        cx.update(|w, a| assert!(Ribbon::focus_placement(&ribbon, "more".into(), w, a)));
+        expect(cx, &ribbon, "more");
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let r = ribbon.read(a);
+            let layout = &r.view.layout;
+            let row = r
+                .options
+                .theme
+                .metrics()
+                .frame(layout, layout.body.width)
+                .row;
+            let launcher = layout.groups[0].launcher.as_ref().unwrap().target;
+            let visible = r.body.anchor(launcher, row.top, false);
+            assert_eq!(visible.size.height, px(launcher.height));
+            assert!(visible.bottom() <= w.viewport_size().height);
+            assert!(r.scroll_state().body.bounds.size.height < px(row.height));
+        });
+        cx.simulate_keystrokes("escape");
+        expect(cx, &ribbon, "home");
+        assert_eq!(closed(cx), baseline);
+    }
+    cx.simulate_resize(size(px(164.), px(320.)));
+    cx.update(|w, a| {
+        let r = ribbon.read(a);
+        let clip = Bounds::new(Default::default(), w.viewport_size());
+        let dock = Bounds::new(point(px(-8.), px(268.)), size(px(180.), px(38.)));
+        let body = r.temporary_bounds(dock, clip, w).unwrap();
+        assert_eq!(body.bottom(), dock.top());
+        assert_eq!((body.left(), body.right()), (px(0.), px(164.)));
+        assert!(r.temporary_bounds(dock, Bounds::default(), w).is_none());
+    });
+}
+
+#[test]
 fn pointer_requires_matching_edges_and_cancels_on_capture_loss_signals() {
     use MouseButton::{Left, Right};
     for direction in [Direction::Ltr, Direction::Rtl] {

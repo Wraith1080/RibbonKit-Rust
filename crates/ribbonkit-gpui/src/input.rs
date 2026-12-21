@@ -14,8 +14,49 @@ pub(super) enum Press {
     Space,
 }
 
+// GPUI pairs mouse and keyboard edges. Touch taps arrive complete, while
+// a direct accessible tab selection must not expand a minimized body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Click {
+    Paired(Press),
+    Double,
+    Touch,
+    Direct,
+}
+
+impl Click {
+    fn from_event(event: &ClickEvent) -> Option<Self> {
+        Some(match event {
+            ClickEvent::Mouse(m)
+                if m.down.button == MouseButton::Left && m.up.button == MouseButton::Left =>
+            {
+                if m.down.click_count == 2 {
+                    Self::Double
+                } else {
+                    Self::Paired(Press::Mouse)
+                }
+            }
+            ClickEvent::Mouse(_) => return None,
+            ClickEvent::Keyboard(k) => Self::Paired(match k.button {
+                KeyboardButton::Enter => Press::Enter,
+                KeyboardButton::Space => Press::Space,
+            }),
+            ClickEvent::Touch(_) => Self::Touch,
+        })
+    }
+
+    fn press(self) -> Option<Press> {
+        match self {
+            Self::Paired(p) => Some(p),
+            Self::Double => Some(Press::Mouse),
+            Self::Direct | Self::Touch => None,
+        }
+    }
+}
+
 pub(super) struct Armed {
-    pub target: Target,
+    /// None is the strip utility toggle, which has no authored ID.
+    pub target: Option<Target>,
     pub button: Press,
     ribbon: WeakEntity<Ribbon>,
     // Subscribe only for the duration of the press.
@@ -78,14 +119,27 @@ impl Route {
         });
     }
 
-    fn arm(&self, r: &mut Ribbon, button: Press, window: &mut Window, cx: &mut Context<Ribbon>) {
+    fn arm(
+        target: Option<&Target>,
+        r: &mut Ribbon,
+        button: Press,
+        window: &mut Window,
+        cx: &mut Context<Ribbon>,
+    ) {
         // Freeze the row at the hit-tested position for the duration of the press.
-        r.viewport_for(&self.target).interrupt();
-        let handle = &r.handles[&self.target];
+        let handle = if let Some(target) = target {
+            r.viewport_for(target).interrupt();
+            &r.handles[target]
+        } else {
+            let Some(h) = &r.minimize.toggle else {
+                return;
+            };
+            h
+        };
         let owner = window.window_handle();
         r.press = Some(Rc::new(Armed {
-            ribbon: self.ribbon.clone(),
-            target: self.target.clone(),
+            ribbon: cx.weak_entity(),
+            target: target.cloned(),
             button,
             _blur: cx.on_blur(handle, window, |r, _, cx| {
                 r.cancel_press(cx);
@@ -121,7 +175,7 @@ impl Route {
             };
             if let Some(button) = button {
                 if !event.is_held {
-                    self.arm(r, button, window, cx);
+                    Self::arm(Some(&self.target), r, button, window, cx);
                 }
                 cx.stop_propagation();
                 return;
@@ -146,17 +200,17 @@ impl Route {
 
     // GPUI pairs edges and checks keyboard focus generation. Check our own
     // generation too, since the source behind a stable ID can change.
-    fn commit(&self, press: Option<Press>, window: &mut Window, cx: &mut App) -> bool {
+    fn commit(&self, click: Click, window: &mut Window, cx: &mut App) -> bool {
+        let press = click.press();
         let delivery = self.ribbon.update(cx, |r, cx| {
             if !self.live(r) {
                 return None;
             }
             if let Some(button) = press
                 && (!r.handles[&self.target].is_focused(window)
-                    || !r
-                        .press
-                        .as_ref()
-                        .is_some_and(|a| a.target == self.target && a.button == button))
+                    || !r.press.as_ref().is_some_and(|a| {
+                        a.target.as_ref() == Some(&self.target) && a.button == button
+                    }))
             {
                 return None;
             }
@@ -171,7 +225,18 @@ impl Route {
                     None
                 }
                 Target::Tab(id) => {
-                    let _ = r.select_tab(id.clone(), window, cx);
+                    if click == Click::Double && r.is_minimizable() {
+                        r.toggle_minimized(window, cx);
+                    } else if r.is_minimized() && click != Click::Direct {
+                        r.expand_tab(
+                            id.clone(),
+                            matches!(press, Some(Press::Enter | Press::Space)),
+                            window,
+                            cx,
+                        );
+                    } else {
+                        let _ = r.select_tab(id.clone(), window, cx);
+                    }
                     None
                 }
                 Target::Placement(id) => {
@@ -179,17 +244,27 @@ impl Route {
                     if outcome.changed && !released {
                         cx.notify();
                     }
-                    Some((outcome.activation?, r.sink.clone()))
+                    Some((outcome.activation?, r.sink.clone(), r.temporary_epoch()))
                 }
                 _ => unreachable!("only headers and placements receive clicks"),
             }
         });
-        if let Ok(Some((activation, sink))) = delivery {
+        if let Ok(Some((activation, sink, body))) = delivery {
             let dismiss = activation.is_launcher || activation.checked.is_none();
             sink(activation, window, cx);
-            if dismiss && let Some(epoch) = self.surface {
+            if dismiss && (body.is_some() || self.surface.is_some()) {
                 let _ = self.ribbon.update(cx, |r, cx| {
-                    if r.groups.open.as_ref().is_some_and(|f| f.epoch == epoch) {
+                    if r.temporary_epoch() != body
+                        || r.groups
+                            .open
+                            .as_ref()
+                            .is_some_and(|f| Some(f.epoch) != self.surface)
+                    {
+                        return;
+                    }
+                    if body.is_some() {
+                        r.close_temporary_body(window, cx);
+                    } else if self.surface.is_some() {
                         r.close_group(window, cx);
                     }
                 });
@@ -214,7 +289,7 @@ impl Ribbon {
 
     /// Focus and reveal an eligible placement on the selected tab.
     /// Returns false for an inactive mount or unavailable placement, including
-    /// a child of a closed collapsed group.
+    /// a child of a closed collapsed group or closed minimized body.
     pub fn focus_placement(
         ribbon: &gpui::Entity<Self>,
         id: PlacementId,
@@ -238,7 +313,7 @@ impl Ribbon {
 
     /// Deliver a direct activation through the same route as an accessible click.
     /// Returns whether the host received a click, including event-only launchers.
-    /// A placement in a closed collapsed group is unavailable. Address the
+    /// A placement in a closed group or minimized body is unavailable. Address the
     /// command directly in the host for an application-level shortcut.
     /// Call outside the host and ribbon updates so the sink can update either.
     pub fn activate_placement(
@@ -247,7 +322,7 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        Route::new(ribbon, Target::Placement(id), cx).commit(None, window, cx)
+        Route::new(ribbon, Target::Placement(id), cx).commit(Click::Direct, window, cx)
     }
 
     /// Disarm without dispatching. Hosts receiving an external interruption
@@ -311,6 +386,32 @@ impl Ribbon {
                         }
                     });
                 })
+        } else if self.is_minimized()
+            && let Target::Tab(id) = &route.target
+        {
+            let epoch = self
+                .temporary_epoch()
+                .filter(|_| self.session.selected_tab() == Some(id));
+            let expand = route.clone();
+            let collapse = route.clone();
+            element
+                .aria_expanded(epoch.is_some())
+                .on_a11y_action(Action::Expand, move |_, w, a| {
+                    let _ = expand.ribbon.update(a, |r, cx| {
+                        if expand.live(r)
+                            && let Target::Tab(tab) = &expand.target
+                        {
+                            r.expand_tab(tab.clone(), false, w, cx);
+                        }
+                    });
+                })
+                .on_a11y_action(Action::Collapse, move |_, w, a| {
+                    let _ = collapse.ribbon.update(a, |r, cx| {
+                        if collapse.live(r) && epoch.is_some() && epoch == r.temporary_epoch() {
+                            r.close_temporary_body(w, cx);
+                        }
+                    });
+                })
         } else {
             element
         };
@@ -319,7 +420,7 @@ impl Ribbon {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let _ = mouse.ribbon.update(cx, |r, cx| {
                     if mouse.live(r) {
-                        mouse.arm(r, Press::Mouse, window, cx);
+                        Route::arm(Some(&mouse.target), r, Press::Mouse, window, cx);
                     } else {
                         // A stale GPUI hitbox must not take focus from the repaired target.
                         window.prevent_default();
@@ -328,21 +429,9 @@ impl Ribbon {
             })
             .on_key_down(move |event, window, cx| key.key_down(event, window, cx))
             .on_click(move |event, window, cx| {
-                let press = match event {
-                    ClickEvent::Mouse(m)
-                        if m.down.button == MouseButton::Left
-                            && m.up.button == MouseButton::Left =>
-                    {
-                        Some(Press::Mouse)
-                    }
-                    ClickEvent::Mouse(_) => return,
-                    ClickEvent::Keyboard(k) => Some(match k.button {
-                        KeyboardButton::Enter => Press::Enter,
-                        KeyboardButton::Space => Press::Space,
-                    }),
-                    ClickEvent::Touch(_) => None,
-                };
-                click.commit(press, window, cx);
+                if let Some(input) = Click::from_event(event) {
+                    click.commit(input, window, cx);
+                }
             })
             .on_a11y_action(Action::Focus, move |_, window, cx| {
                 focus.request_focus(window, cx)
@@ -359,7 +448,75 @@ impl Ribbon {
                 });
             })
             .on_a11y_action(Action::Click, move |_, window, cx| {
-                route.commit(None, window, cx);
+                route.commit(Click::Direct, window, cx);
+            })
+    }
+
+    pub(super) fn bind_minimize(&self, button: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let generation = self.generation;
+        let live =
+            move |r: &Ribbon| !r.suspended && r.is_minimizable() && generation == r.generation;
+        let owner = cx.weak_entity();
+        button
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |r, _, w, cx| {
+                    if live(r) {
+                        Route::arm(None, r, Press::Mouse, w, cx);
+                    } else {
+                        w.prevent_default();
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(move |r, event: &KeyDownEvent, w, cx| {
+                if !live(r) || !r.minimize.toggle.as_ref().is_some_and(|h| h.is_focused(w)) {
+                    return;
+                }
+                if event.keystroke.modifiers.modified() {
+                    r.cancel_press(cx);
+                    return;
+                }
+                let button = match event.keystroke.key.as_str() {
+                    "space" => Press::Space,
+                    "enter" => Press::Enter,
+                    "escape" => {
+                        if !r.cancel_press(cx) && !r.close_temporary_body(w, cx) {
+                            r.focus_entry(w, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    _ => {
+                        r.cancel_press(cx);
+                        return;
+                    }
+                };
+                if !event.is_held {
+                    Route::arm(None, r, button, w, cx);
+                }
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(move |r, event: &ClickEvent, w, cx| {
+                if !live(r) {
+                    return;
+                }
+                if let Some(input) = Click::from_event(event)
+                    && input.press().is_none_or(|p| {
+                        r.press
+                            .as_ref()
+                            .is_some_and(|a| a.target.is_none() && a.button == p)
+                    })
+                {
+                    r.toggle_minimized(w, cx);
+                }
+            }))
+            .on_a11y_action(Action::Click, move |_, w, a| {
+                let _ = owner.update(a, |r, cx| {
+                    if live(r) {
+                        r.toggle_minimized(w, cx);
+                    }
+                });
             })
     }
 }
@@ -507,9 +664,9 @@ mod tests {
                     .read(a)
                     .press
                     .as_ref()
-                    .is_some_and(|p| p.target == route.target)
+                    .is_some_and(|p| p.target.as_ref() == Some(&route.target))
             );
-            route.commit(None, w, a);
+            route.commit(Click::Direct, w, a);
         });
         cx.simulate_mouse_up(hit, MouseButton::Left, Default::default());
         assert_eq!(clicks.get(), 1);
@@ -519,7 +676,7 @@ mod tests {
                 r.select_tab("home".into(), w, cx).unwrap();
             });
             route.request_focus(w, a);
-            route.commit(None, w, a);
+            route.commit(Click::Direct, w, a);
             assert!(!ribbon.read(a).handles[&route.target].is_focused(w));
         });
         assert_eq!(clicks.get(), 1);

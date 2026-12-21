@@ -47,6 +47,7 @@ impl Language {
         let strings = match self {
             Self::English => RibbonResources::new("en-US").tab_list_name("Ribbon tabs"),
             Self::Indonesian => RibbonResources::new("id-ID")
+                .minimize_names("Minimalkan pita", "Pulihkan pita")
                 .scroll_name(StripStart, "Gulir tab mundur")
                 .scroll_name(StripEnd, "Gulir tab maju")
                 .scroll_name(BodyStart, "Gulir pita mundur")
@@ -81,6 +82,7 @@ impl Language {
                 .text("clipboard.launcher", "Opsi papan klip")
                 .text("view.launcher", "Opsi tampilan"),
             Self::Arabic => RibbonResources::new("ar-SA")
+                .minimize_names("تصغير الشريط", "استعادة الشريط")
                 .scroll_name(StripStart, "تمرير علامات التبويب للخلف")
                 .scroll_name(StripEnd, "تمرير علامات التبويب للأمام")
                 .scroll_name(BodyStart, "تمرير الشريط للخلف")
@@ -115,6 +117,7 @@ impl Language {
                 .text("clipboard.launcher", "خيارات الحافظة")
                 .text("view.launcher", "خيارات العرض"),
             Self::Hebrew => RibbonResources::new("he-IL")
+                .minimize_names("מזער את רצועת הכלים", "שחזר את רצועת הכלים")
                 .scroll_name(StripStart, "גלילת כרטיסיות אחורה")
                 .scroll_name(StripEnd, "גלילת כרטיסיות קדימה")
                 .scroll_name(BodyStart, "גלילת רצועת הכלים אחורה")

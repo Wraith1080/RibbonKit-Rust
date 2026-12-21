@@ -8,6 +8,7 @@ mod focus;
 mod input;
 #[cfg(test)]
 mod interaction_tests;
+mod minimized;
 mod presentation;
 mod resources;
 mod ribbon;
@@ -15,6 +16,7 @@ mod view;
 mod viewport;
 
 pub use fitting::RibbonFit;
+pub use minimized::MinimizedChanged;
 pub use resources::{OptionsError, RibbonOptions, RibbonResources, ScrollAction};
 pub use ribbon::{Ribbon, RibbonDiagnostics, SelectionChanged};
 pub use viewport::{ScrollPosition, ScrollState};

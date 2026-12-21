@@ -186,6 +186,8 @@ impl Demo {
                     self.inline_only = next;
                 }
                 self.width = PreviewWidth::Auto;
+                ribbon.set_minimized(false, window, cx);
+                ribbon.set_minimizable(self.adaptive && !self.inline_only, window, cx);
                 ribbon.replace_definition(
                     super::mount::editor_definition(self.adaptive, self.inline_only),
                     window,
@@ -216,6 +218,9 @@ impl Demo {
                 };
             }
             Setting::Inspect => {
+                if ribbon.is_minimized() && !ribbon.is_temporary_body_open() {
+                    self.report = Some(format!("Minimized  ·  Clicks {}", self.log.clicks));
+                }
                 if let Some(fit) = ribbon.inline_fit() {
                     let tiers: String = fit
                         .groups

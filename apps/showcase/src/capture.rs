@@ -112,6 +112,10 @@ pub fn run(foundation: bool) {
                             (Page::Foundation, "dark-touch-collapsed-rtl"),
                             (Page::Foundation, "light-flyout-ltr"),
                             (Page::Foundation, "dark-touch-flyout-rtl"),
+                            (Page::Foundation, "light-minimized-ltr"),
+                            (Page::Foundation, "dark-touch-minimized-rtl"),
+                            (Page::Foundation, "light-temporary-ltr"),
+                            (Page::Foundation, "dark-touch-temporary-flyout-rtl"),
                         ]
                     } else {
                         &[
@@ -147,8 +151,10 @@ pub fn run(foundation: bool) {
                                 cx.notify();
                             })
                             .expect("set scene");
-                        let adaptive_scene =
-                            name.contains("-flyout-") || name.contains("-collapsed-");
+                        let adaptive_scene = name.contains("-flyout-")
+                            || name.contains("-collapsed-")
+                            || name.contains("-temporary-")
+                            || name.contains("-minimized-");
                         let mounted = adaptive_scene.then(|| {
                             handle
                                 .update(cx, |this, _, _| this.foundation().ribbon())
@@ -158,6 +164,22 @@ pub fn run(foundation: bool) {
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
                                 if let Some(ribbon) = mounted {
+                                    if name.contains("-minimized-") {
+                                        assert!(ribbon.read(cx).is_minimized());
+                                        assert!(ribbon.read(cx).inline_fit().is_none());
+                                        return window.render_to_image();
+                                    }
+                                    if name.contains("-temporary-") {
+                                        ribbon.update(cx, |r, cx| {
+                                            assert!(r.open_temporary_body(
+                                                "tab.home".into(),
+                                                window,
+                                                cx
+                                            ))
+                                        });
+                                        window.draw(cx).clear(cx);
+                                        assert!(ribbon.read(cx).is_temporary_body_open());
+                                    }
                                     let fit = ribbon.read(cx).inline_fit().unwrap();
                                     println!("{name} {fit:?}");
                                     assert!(
@@ -275,7 +297,7 @@ pub fn run(foundation: bool) {
                                         .update(cx, |r, cx| assert!(r.close_group(w, cx)));
                                 })
                                 .expect("close capture flyout");
-                        } else if foundation && !name.contains("-collapsed-") {
+                        } else if foundation && !adaptive_scene {
                             verify_foundation(&scene, percent, name);
                         }
                         println!("{name} {percent}% {w}x{h}");

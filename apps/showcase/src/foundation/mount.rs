@@ -295,6 +295,8 @@ impl Foundation {
                 scene.contains("-inline-")
                     || scene.contains("-scroll-")
                     || scene.contains("-collapsed-")
+                    || scene.contains("-minimized-")
+                    || scene.contains("-temporary-")
                     || scene.contains("-flyout-"),
             ),
             (
@@ -329,5 +331,13 @@ impl Foundation {
         } else {
             window.blur(cx);
         }
+        self.ribbon.update(cx, |r, cx| {
+            r.close_temporary_body(window, cx);
+            r.set_minimized(
+                scene.contains("-minimized-") || scene.contains("-temporary-"),
+                window,
+                cx,
+            );
+        });
     }
 }

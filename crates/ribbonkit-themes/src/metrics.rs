@@ -252,6 +252,20 @@ impl Metrics {
         self.minimum_target().max(22.)
     }
 
+    /// Office 2024 tab-row utility button. Its trailing margin is outside the hit area.
+    pub fn minimize_button(&self) -> Size {
+        Size::new(24., 22.).at_least(self.minimum_target())
+    }
+
+    pub fn minimize_margin(&self) -> Insets {
+        Insets::new(0., 6., 8., 0.)
+    }
+
+    /// The Office 2024 floating card theme opts out of the minimized divider.
+    pub fn minimized_divider_height(&self) -> f32 {
+        0.
+    }
+
     pub fn scroll_button_margin(&self) -> f32 {
         match self.density {
             Density::Compact => 2.,

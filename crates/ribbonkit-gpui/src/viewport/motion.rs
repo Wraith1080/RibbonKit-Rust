@@ -54,11 +54,16 @@ impl Motion {
 }
 
 impl Ribbon {
-    /// Inspect scrolling without scheduling a redraw. Bounds are empty before first layout.
+    /// Inspect scrolling without scheduling a redraw. Bounds are empty before
+    /// first layout and for a hidden body. Its horizontal offset is retained.
     pub fn scroll_state(&self) -> ScrollState {
+        let mut body = self.body.position();
+        if !self.body_visible() {
+            body.bounds = Bounds::default();
+        }
         ScrollState {
             strip: self.strip.position(),
-            body: self.body.position(),
+            body,
         }
     }
 

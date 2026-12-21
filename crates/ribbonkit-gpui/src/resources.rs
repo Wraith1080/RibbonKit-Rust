@@ -33,6 +33,7 @@ pub struct RibbonResources {
     text: HashMap<String, SharedString>,
     names: HashMap<Target, SharedString>,
     scroll_names: HashMap<ScrollAction, SharedString>,
+    minimize_names: [Option<SharedString>; 2],
     icons: HashMap<String, SharedString>,
 }
 
@@ -54,6 +55,30 @@ impl RibbonResources {
     pub fn scroll_name(mut self, action: ScrollAction, name: impl Into<SharedString>) -> Self {
         self.scroll_names.insert(action, name.into());
         self
+    }
+
+    /// Localized accessible names for the two actions of the minimize toggle.
+    pub fn minimize_names(
+        mut self,
+        minimize: impl Into<SharedString>,
+        restore: impl Into<SharedString>,
+    ) -> Self {
+        self.minimize_names = [Some(minimize.into()), Some(restore.into())];
+        self
+    }
+
+    pub(super) fn minimize_label(&self, minimized: bool) -> SharedString {
+        self.minimize_names[usize::from(minimized)]
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if minimized {
+                    "Restore ribbon"
+                } else {
+                    "Minimize ribbon"
+                }
+                .into()
+            })
     }
 
     pub(super) fn scroll_label(&self, action: ScrollAction) -> SharedString {
@@ -190,6 +215,7 @@ pub struct RibbonOptions {
     pub(super) fallback: Option<FocusHandle>,
     pub(super) diagnostics: bool,
     pub(super) reduce_motion: bool,
+    pub(super) minimizable: bool,
 }
 
 impl RibbonOptions {
@@ -210,6 +236,7 @@ impl RibbonOptions {
             fallback: None,
             diagnostics: false,
             reduce_motion: false,
+            minimizable: false,
         })
     }
     pub fn theme(mut self, value: Theme) -> Self {
@@ -240,12 +267,19 @@ impl RibbonOptions {
         self.reduce_motion = value;
         self
     }
+
+    /// Offer a strip toggle and a primary header double-click. Defaults to off.
+    pub fn minimizable(mut self, enabled: bool) -> Self {
+        self.minimizable = enabled;
+        self
+    }
 }
 
 pub(super) struct Ids {
     prefix: String,
     pub root: SharedString,
     pub strip: SharedString,
+    pub minimize: SharedString,
 }
 
 impl Ids {
@@ -254,6 +288,7 @@ impl Ids {
         Self {
             root: format!("{prefix}/root").into(),
             strip: format!("{prefix}/strip").into(),
+            minimize: format!("{prefix}/minimize").into(),
             prefix,
         }
     }
