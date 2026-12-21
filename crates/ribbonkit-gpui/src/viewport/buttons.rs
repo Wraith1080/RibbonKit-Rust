@@ -243,14 +243,17 @@ impl Viewport {
         if route.bounds.size.width <= px(0.) || route.bounds.size.height <= px(0.) {
             return None;
         }
+        // A raised temporary row can start above its fixed panel. Keep the
+        // button's AccessKit rectangle inside the same clip as its hit area.
+        let rect = if !self.strip && self.surface.is_none() && r.is_minimized() {
+            route.bounds
+        } else {
+            rect
+        };
         let mouse = route.clone();
         let tap = route.clone();
         let mut button = div()
             .id(id.clone())
-            .accessibility_id(id.clone())
-            .role(Role::Button)
-            .aria_label(label)
-            .group(id.clone())
             .size_full()
             .p(px(theme.metrics().scroll_button_margin()))
             .bg(ink(if self.strip {
@@ -258,19 +261,25 @@ impl Viewport {
             } else {
                 colors.body
             }))
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                mouse.invoke(true, window, cx);
-            })
-            .on_click(move |event, window, cx| {
-                if matches!(event, gpui::ClickEvent::Touch(_)) {
-                    tap.invoke(false, window, cx);
-                }
-            })
-            .on_a11y_action(Action::Click, move |_, window, cx| {
-                route.invoke(false, window, cx)
+            .when(!self.closing, |b| {
+                b.accessibility_id(id.clone())
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .group(id.clone())
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        mouse.invoke(true, window, cx);
+                    })
+                    .on_click(move |event, window, cx| {
+                        if matches!(event, gpui::ClickEvent::Touch(_)) {
+                            tap.invoke(false, window, cx);
+                        }
+                    })
+                    .on_a11y_action(Action::Click, move |_, window, cx| {
+                        route.invoke(false, window, cx)
+                    })
             })
             .child(
                 div()
@@ -282,8 +291,10 @@ impl Viewport {
                     .border_1()
                     .border_color(ink(colors.body_border))
                     .bg(ink(surface))
-                    .group_hover(id, |style| {
-                        style.bg(ink(if held { colors.pressed } else { colors.hover }))
+                    .when(!self.closing, |d| {
+                        d.group_hover(id, |style| {
+                            style.bg(ink(if held { colors.pressed } else { colors.hover }))
+                        })
                     })
                     .child(
                         svg()

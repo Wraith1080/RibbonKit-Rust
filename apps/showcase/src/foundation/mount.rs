@@ -279,6 +279,9 @@ impl Foundation {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Every static reference is a settled frame, independent of GPU speed.
+        self.ribbon
+            .update(cx, |r, cx| r.set_reduce_motion(true, cx));
         self.set_dark(dark, window, cx);
         let language = match scene {
             "arabic-rtl" => Language::Arabic,
@@ -320,7 +323,7 @@ impl Foundation {
             self.demo.width = match scene {
                 "light-inline-full" => PreviewWidth::Full,
                 "light-inline-step" => PreviewWidth::Step,
-                _ if self.demo.narrow => PreviewWidth::Auto,
+                _ if self.demo.narrow || scene.ends_with("-motion") => PreviewWidth::Auto,
                 _ => PreviewWidth::Minimum,
             };
         }

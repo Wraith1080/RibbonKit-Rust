@@ -63,6 +63,7 @@ impl Ribbon {
             self.exit(window, cx);
         }
         self.minimize.toggle = enabled.then(|| cx.focus_handle().tab_stop(true));
+        self.transitions = Default::default();
         self.invalidate_input();
         cx.notify();
         true
@@ -83,6 +84,7 @@ impl Ribbon {
         let owned = self.body_owns_focus(window);
         self.minimize.temporary = None;
         self.minimize.minimized = minimized;
+        self.transitions = Default::default();
         if owned {
             self.focus_entry(window, cx);
         }
@@ -152,6 +154,7 @@ impl Ribbon {
         }
         if !self.is_temporary_body_open() {
             self.body.request_reveal();
+            self.transitions.popup(true, self.motion_start(cx));
             self.minimize.next_epoch = self.minimize.next_epoch.wrapping_add(1);
             let epoch = self.minimize.next_epoch;
             let owner = cx.weak_entity();
@@ -265,6 +268,7 @@ impl Ribbon {
         if self.minimize.temporary.take().is_none() {
             return false;
         }
+        self.transitions.popup(false, self.motion_start(cx));
         self.close_flyout(restore, w, cx);
         if self.body_owns_focus(w) && (!restore || !self.focus_entry(w, cx)) {
             w.blur(cx);
@@ -284,6 +288,7 @@ impl Ribbon {
                     .is_ok_and(|s| s.enabled && s.visible)
         }) {
             self.minimize.temporary = None;
+            self.transitions = Default::default();
         }
     }
 

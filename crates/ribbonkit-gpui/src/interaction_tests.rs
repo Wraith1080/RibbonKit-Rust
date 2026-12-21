@@ -835,7 +835,11 @@ fn short_temporary_body_reveals_focus_and_repeated_openings_keep_the_cache_bound
     cx.simulate_resize(size(px(164.), px(101.)));
     let ribbon = cx.update(|w, a| {
         let ribbon = host.read(a).ribbons[0].clone();
-        ribbon.update(a, |r, cx| assert!(r.set_minimized(true, w, cx)));
+        ribbon.update(a, |r, cx| {
+            // This fixture asserts zero frame requests even during entry.
+            r.set_reduce_motion(true, cx);
+            assert!(r.set_minimized(true, w, cx));
+        });
         w.draw(a).clear(a);
         ribbon
     });

@@ -454,6 +454,91 @@ fn minimization_is_host_writable_and_distinct_from_selection_and_temporary_entry
 }
 
 #[test]
+fn temporary_motion_keeps_live_actions_and_retires_them_before_the_exit_frame() {
+    use std::time::Duration;
+    let mut app = TestAppContext::single();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(definition(), w, cx));
+    cx.simulate_accessibility_activation();
+    let ribbon = cx.update(|w, a| {
+        w.activate_window();
+        let ribbon = editor.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| assert!(r.set_minimized(true, w, cx)));
+        ribbon
+    });
+    let frame = |cx: &mut VisualTestContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|w, a| w.simulate_next_frame(a));
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            ribbon.read(a).scroll_state()
+        })
+    };
+    let dock = frame(cx, 0).strip.bounds;
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|w, a| {
+            ribbon.update(a, |r, cx| {
+                assert!(r.open_temporary_body("tab.home".into(), w, cx))
+            })
+        })
+    };
+    open(cx);
+    let raised = frame(cx, 0).body.bounds;
+    let moving = frame(cx, 45).body.bounds;
+    assert!(moving.top() > raised.top());
+    cx.update(|w, a| {
+        assert!(Ribbon::activate_placement(
+            &ribbon,
+            "bold.primary".into(),
+            w,
+            a
+        ));
+        assert!(ribbon.read(a).is_temporary_body_open());
+        assert!(Ribbon::activate_placement(
+            &ribbon,
+            "font.launcher".into(),
+            w,
+            a
+        ));
+        assert!(!ribbon.read(a).is_temporary_body_open());
+        assert!(!Ribbon::activate_placement(
+            &ribbon,
+            "bold.primary".into(),
+            w,
+            a
+        ));
+    });
+    let closing = frame(cx, 45);
+    assert_eq!(closing.strip.bounds, dock);
+    assert_eq!(closing.body.bounds, Default::default());
+    cx.update(|w, _| {
+        assert!(
+            !w.debug_a11y_tree_json()
+                .unwrap()
+                .contains("More font options")
+        )
+    });
+    open(cx);
+    let reopening = frame(cx, 0).body.bounds;
+    assert!(raised.top() < reopening.top() && reopening.top() < moving.top());
+    let settled = frame(cx, 180);
+    assert_eq!(settled.strip.bounds, dock);
+    assert_eq!(settled.body.bounds.top() - raised.top(), gpui::px(12.));
+    cx.update(|w, a| {
+        assert!(
+            w.debug_a11y_tree_json()
+                .unwrap()
+                .contains("More font options")
+        );
+        let host = editor.read(a);
+        assert_eq!(host.clicks, ["bold.primary", "font.launcher"]);
+        assert_eq!(host.executions, ["replacement"]);
+        assert_eq!(host.minimizations, [true]);
+        assert!(host.selections.is_empty());
+    });
+}
+
+#[test]
 fn nested_toggles_keep_both_surfaces_and_the_event_only_launcher_closes_both() {
     let mut app = TestAppContext::single();
     let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();

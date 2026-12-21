@@ -10,7 +10,7 @@ name = "ribbonkit-showcase"
 path = "src/main.rs"
 
 [features]
-visual-tests = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+visual-tests = ["gpui/test-support", "gpui_platform/test-support", "ribbonkit-gpui/visual-tests", "dep:image"]
 
 [dependencies]
 ribbonkit-core = { path = "../../crates/ribbonkit-core" }

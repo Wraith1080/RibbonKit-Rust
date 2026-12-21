@@ -7,6 +7,7 @@ param(
     [switch]$Native,
     [switch]$Flyouts,
     [switch]$Minimized,
+    [switch]$Motion,
     [switch]$Accessibility
 )
 
@@ -651,6 +652,92 @@ function Assert-Minimized([int]$Base, [bool]$Checked, [int]$extraClicks) {
     Write-Output 'Minimize Toggle, double-click, SelectionItem, ExpandCollapse, scrolling, nested dismissal and four clicks verified'
 }
 
+# Sample actual UIA coordinates while the frame clock runs. A separate
+# process keeps polling overhead out of the interaction and timing probes.
+function Assert-FoundationMotion {
+    $extraClicks = 0
+    $boldName = 'Bold'
+    Invoke-FoundationControl Foundations
+    Invoke-FoundationControl adaptive
+    # Auto keeps the same strip bounds across tab changes.
+    $selection = [Windows.Automation.SelectionItemPattern]::Pattern
+    $expansion = [Windows.Automation.ExpandCollapsePattern]::Pattern
+    function Get-LauncherTops([scriptblock]$Enter) {
+        $tops = [Collections.Generic.List[double]]::new()
+        & $Enter
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            try {
+                $box = (Find-FoundationNode font.launcher).Current.BoundingRectangle
+                if ($box.Height -gt 0) { $tops.Add($box.Top) }
+            } catch { } # old tab has already retired
+            Start-Sleep -Milliseconds 5
+        } while ($timer.ElapsedMilliseconds -lt 320)
+        if (!$tops.Count) { throw 'No launcher samples' }
+        $tops.ToArray()
+    }
+    function Assert-Travel([string]$Name, [double[]]$Tops, [bool]$Animated) {
+        $distance = $Tops[-1] - ($Tops | Measure-Object -Minimum).Minimum
+        Write-Output "$Name travel = $distance device pixels, samples = $($Tops.Count)"
+        if (($distance -gt 1) -ne $Animated) { throw "Unexpected $Name motion, tops $Tops" }
+        for ($i = 1; $i -lt $Tops.Count; $i++) {
+            if ($Tops[$i] -lt $Tops[$i-1] - 1) { throw "Reversed $Name bounds, tops $Tops" }
+        }
+    }
+    Invoke-FoundationControl tab.view
+    $homeTab = (Find-FoundationNode tab.home).GetCurrentPattern($selection)
+    $body = Get-LauncherTops { $homeTab.Select() }
+    Assert-Travel 'Tab entry' $body $true
+    Assert-RibbonSelection tab.home
+    # Interrupt View before its marker reaches the destination.
+    (Find-FoundationNode tab.view).GetCurrentPattern($selection).Select()
+    Start-Sleep -Milliseconds 45
+    $homeTab.Select()
+    Assert-RibbonSelection tab.home
+    Invoke-FoundationControl minimize
+    $popup = (Find-FoundationNode tab.home).GetCurrentPattern($expansion)
+    $dock = (Find-FoundationNode root).Current.BoundingRectangle
+    $tops = Get-LauncherTops { $popup.Expand() }
+    Assert-Travel 'Temporary body' $tops $true
+    $stale = (Find-FoundationNode font.launcher).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $popup.Collapse()
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($popup.Current.ExpandCollapseState.ToString() -ne 'Collapsed') {
+        if ($timer.ElapsedMilliseconds -gt 1000) { throw 'Collapse did not retire input' }
+        Start-Sleep -Milliseconds 5
+    }
+    $id = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'rk/foundation/panel/tab.home')
+    if ($window.FindFirst([Windows.Automation.TreeScope]::Descendants, $id)) { throw 'Live panel during close' }
+    Start-Sleep -Milliseconds 40
+    if ($timer.ElapsedMilliseconds -ge 180) { throw 'Missed the reversal window' }
+    $reversed = Get-LauncherTops { $popup.Expand() }
+    Assert-Travel 'Reopened body' $reversed $true
+    if ($reversed[-1] -ne $tops[-1] -or (Find-FoundationNode root).Current.BoundingRectangle -ne $dock) {
+        throw 'Interrupted popup changed the dock or final command bounds'
+    }
+    try { $stale.Invoke() } catch { Write-Output 'Closing launcher provider rejected' }
+    Assert-FoundationState 0 None $false
+    Send-ShowcaseKey 27
+    Invoke-FoundationControl reduce-motion
+    $instant = Get-LauncherTops { $popup.Expand() }
+    Assert-Travel 'Reduced temporary body' $instant $false
+    if ($instant[-1] -ne $tops[-1]) { throw 'Reduced and animated popup endpoints differ' }
+    Invoke-FoundationControl minimize
+    Invoke-FoundationControl tab.view
+    $instant = Get-LauncherTops { $homeTab.Select() }
+    Assert-Travel 'Reduced tab entry' $instant $false
+    if ($instant[-1] -ne $body[-1]) { throw 'Reduced and animated entry endpoints differ' }
+    # Width Full is recalculated from each tab. The strip moves with its
+    # parent, so both tracks must snap even with motion enabled.
+    Invoke-FoundationControl reduce-motion
+    Invoke-FoundationControl width
+    Invoke-FoundationControl tab.view
+    $reflow = Get-LauncherTops { $homeTab.Select() }
+    Assert-Travel 'Reflow on tab change' $reflow $false
+    Assert-FoundationState 0 None $false
+}
+
 function Test-FoundationInput {
     Invoke-FoundationControl Foundations
     $extraClicks = 0
@@ -781,6 +868,7 @@ try {
     }
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    elseif ($Motion) { Assert-FoundationMotion }
     elseif ($Minimized) {
         Invoke-FoundationControl Foundations
         $boldName = 'Bold'

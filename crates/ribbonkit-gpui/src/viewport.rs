@@ -66,11 +66,14 @@ struct State {
     parent_clip: Bounds<Pixels>,
     offset: f32,
     vertical: f32,
+    incoming_y: f32,
+    popup_y: f32,
     height: f32,
     vertical_limit: f32,
     glide: Option<motion::Glide>,
     axis: Axis,
     origin: f32,
+    row_top: f32,
     hold: Option<buttons::Hold>,
     extent: f32,
     reveal: Option<(Target, Rect)>,
@@ -142,7 +145,10 @@ impl Scroll {
             s.bounds.left() + start
         };
         let target = Bounds::new(
-            point(x, s.bounds.top() + px(rect.top - row_top - s.vertical)),
+            point(
+                x,
+                s.bounds.top() + px(rect.top - row_top - s.vertical + s.incoming_y),
+            ),
             gpui::size(px(rect.width), px(rect.height)),
         );
         let (a, b) = s.axis.insets(s.offset);
@@ -171,9 +177,10 @@ impl Scroll {
         state.reveal = None;
     }
 
-    pub fn reveal_item(&self, rect: Rect) -> bool {
+    pub fn reveal_item(&self, mut rect: Rect) -> bool {
         let mut state = self.0.borrow_mut();
         let y = state.vertical;
+        rect.top -= state.row_top;
         state.reveal_vertical(rect);
         let next = state
             .axis
@@ -231,9 +238,10 @@ impl Scroll {
             .as_ref()
             .filter(|f| Rc::ptr_eq(&self.0, &f.scroll.0));
         let surface = flyout.map(|f| f.epoch);
-        let short_body = ribbon.is_temporary_body_open()
-            && Rc::ptr_eq(&self.0, &ribbon.body.0)
-            && parent.height < ribbon.view.layout.body.height;
+        let body = !strip && surface.is_none();
+        let closing = body && ribbon.transitions.closing();
+        let short_body =
+            body && ribbon.is_minimized() && parent.height < ribbon.view.layout.body.height;
         // A natural-size panel fits by construction. At fractional DPI
         // independently rounded padding edges can make its inner GPUI
         // box a pixel smaller. Only enable pan on client-constrained axes.
@@ -254,58 +262,63 @@ impl Scroll {
             .h(px(frame.height))
             .when(surface.is_some(), |d| d.h_full())
             .overflow_hidden()
-            .on_scroll(
-                cx.listener(move |r, event: &gpui::ScrollEvent, window, cx| {
-                    if r.suspended
-                        || generation != r.generation
-                        || surface.is_some_and(|token| {
-                            r.groups.open.as_ref().is_none_or(|f| f.epoch != token)
-                        })
-                        || event.modifiers.control
-                        || event.modifiers.platform
-                    {
-                        return;
-                    }
-                    let delta = event.delta.pixel_delta(window.line_height());
-                    // A horizontal gesture is physical. A wheel advances in reading order.
-                    let distance = if delta.x == px(0.) {
-                        -delta.y
-                    } else if rtl {
-                        delta.x
-                    } else {
-                        -delta.x
-                    };
-                    let stopped = scroll.stop();
-                    let vertical =
-                        pan_y && delta.x == px(0.) && scroll.0.borrow().vertical_limit > 0.;
-                    let moved = if vertical {
-                        scroll.0.borrow_mut().vertical_pan(distance.into())
-                    } else {
-                        match event.delta {
-                            gpui::ScrollDelta::Lines(_) => scroll
-                                .0
-                                .borrow_mut()
-                                .step_by(distance.into(), r.motion_start(cx)),
-                            gpui::ScrollDelta::Pixels(_) => {
-                                scroll.0.borrow_mut().scroll(distance.into())
-                            }
+            .when(!closing, |d| {
+                d.on_scroll(
+                    cx.listener(move |r, event: &gpui::ScrollEvent, window, cx| {
+                        if r.suspended
+                            || generation != r.generation
+                            || surface.is_some_and(|token| {
+                                r.groups.open.as_ref().is_none_or(|f| f.epoch != token)
+                            })
+                            || event.modifiers.control
+                            || event.modifiers.platform
+                        {
+                            return;
                         }
-                    };
-                    if moved {
-                        r.press = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    } else if stopped {
-                        cx.notify();
-                    }
-                }),
-            )
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        // A horizontal gesture is physical. A wheel advances in reading order.
+                        let distance = if delta.x == px(0.) {
+                            -delta.y
+                        } else if rtl {
+                            delta.x
+                        } else {
+                            -delta.x
+                        };
+                        let stopped = scroll.stop();
+                        let vertical =
+                            pan_y && delta.x == px(0.) && scroll.0.borrow().vertical_limit > 0.;
+                        let moved = if vertical {
+                            scroll.0.borrow_mut().vertical_pan(distance.into())
+                        } else {
+                            match event.delta {
+                                gpui::ScrollDelta::Lines(_) => scroll
+                                    .0
+                                    .borrow_mut()
+                                    .step_by(distance.into(), r.motion_start(cx)),
+                                gpui::ScrollDelta::Pixels(_) => {
+                                    scroll.0.borrow_mut().scroll(distance.into())
+                                }
+                            }
+                        };
+                        if moved {
+                            r.press = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        } else if stopped {
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .child(Viewport {
                 owner: cx.weak_entity(),
                 strip,
                 surface,
+                closing,
+                moving: ribbon.transitions.active(),
                 height: if pan_y { frame.height } else { 0. },
                 origin: frame.start,
+                row_top: frame.top,
                 button: ribbon.options.theme.metrics().scroll_button_width(),
                 armed: ribbon
                     .press
@@ -322,6 +335,7 @@ impl Scroll {
                 rtl,
                 reveal: reveal.map(|(key, mut rect)| {
                     rect.start -= frame.start;
+                    rect.top -= frame.top;
                     (key, rect)
                 }),
                 count: ribbon.options.diagnostics,
@@ -334,8 +348,11 @@ struct Viewport {
     owner: WeakEntity<Ribbon>,
     strip: bool,
     surface: Option<u64>,
+    closing: bool,
+    moving: bool,
     height: f32,
     origin: f32,
+    row_top: f32,
     button: f32,
     child: AnyElement,
     scroll: Scroll,
@@ -375,14 +392,42 @@ impl Element for Viewport {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.moving && self.strip && self.scroll.0.borrow().bounds != bounds {
+            let _ = self.owner.update(cx, |r, _| r.transitions.reflow());
+        }
+        let (incoming, popup) = if self.moving
+            && !self.strip
+            && self.surface.is_none()
+            && let Some(owner) = self.owner.upgrade()
+        {
+            let tracks = &owner.read(cx).transitions;
+            (tracks.incoming_y(), tracks.popup_y())
+        } else {
+            (0., 0.)
+        };
         let (offset, y, mask, left, right) = {
             let mut state = self.scroll.0.borrow_mut();
             // Wheel movement already cancels the press. Focus reveal of a
             // partially visible target can pan within the same viewport.
             let previous = (state.bounds, state.parent_clip);
-            state.parent_clip = window.content_mask().bounds;
+            // The temporary row's own overflow clip moves with the row and
+            // intersects the stationary panel. Its vertical edges may change
+            // independently. Still require a matching release over the item.
+            let dy = popup - state.popup_y;
+            let clip = window.content_mask().bounds;
+            let translated = dy != 0.
+                && state.bounds.left() == bounds.left()
+                && state.bounds.right() == bounds.right()
+                && state.parent_clip.left() == clip.left()
+                && state.parent_clip.right() == clip.right()
+                && (f32::from(bounds.top() - state.bounds.top()) - dy).abs() <= 1.
+                && (f32::from(bounds.bottom() - state.bounds.bottom()) - dy).abs() <= 1.;
+            state.popup_y = popup;
+            state.incoming_y = incoming;
+            state.parent_clip = clip;
             state.bounds = bounds;
             state.origin = self.origin;
+            state.row_top = self.row_top;
             if self.surface.is_some() || self.height > 0. || state.vertical_limit > 0. {
                 if state.height != self.height || previous.0.size.height != bounds.size.height {
                     state.reveal = None;
@@ -391,7 +436,7 @@ impl Element for Viewport {
                 state.vertical_limit = (self.height - f32::from(bounds.size.height)).max(0.);
                 state.vertical = state.vertical.min(state.vertical_limit);
             }
-            if previous != (bounds, state.parent_clip) {
+            if !translated && previous != (bounds, state.parent_clip) {
                 state.glide = None;
                 state.hold = None;
                 if let Some(press) = self.armed.take() {
@@ -438,7 +483,7 @@ impl Element for Viewport {
                 } else {
                     -state.offset
                 },
-                -state.vertical,
+                incoming - state.vertical,
                 mask,
                 left,
                 right,

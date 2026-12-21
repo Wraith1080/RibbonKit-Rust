@@ -12,6 +12,7 @@ mod minimized;
 mod presentation;
 mod resources;
 mod ribbon;
+mod transitions;
 mod view;
 mod viewport;
 

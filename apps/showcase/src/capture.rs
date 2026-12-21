@@ -304,6 +304,25 @@ pub fn run(foundation: bool) {
                     }
                 }
                 if foundation {
+                    let ribbon = handle
+                        .update(cx, |this, window, cx| {
+                            this.dark = false;
+                            this.foundation_mut().capture(
+                                false,
+                                false,
+                                "light-collapsed-motion",
+                                window,
+                                cx,
+                            );
+                            window.set_scale_factor(1.25);
+                            cx.notify();
+                            this.foundation().ribbon()
+                        })
+                        .expect("set transition fixture");
+                    cx.update_window(handle.into(), |_, w, cx| {
+                        check_motion(&ribbon, w, cx, &out, scene_width, scene_height);
+                    })
+                    .expect("capture interrupted motion");
                     handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;
@@ -323,6 +342,80 @@ pub fn run(foundation: bool) {
             })
             .detach();
         });
+}
+
+fn check_motion(
+    ribbon: &gpui::Entity<ribbonkit_gpui::Ribbon>,
+    w: &mut gpui::Window,
+    cx: &mut App,
+    out: &Path,
+    width: u32,
+    height: u32,
+) {
+    let start = Instant::now();
+    let scaled = |n| (n * 125u32 + 50) / 100;
+    let frame = |name: &str, ms, w: &mut gpui::Window, cx: &mut App| {
+        ribbon.update(cx, |r, cx| {
+            r.set_capture_time(Some(start + std::time::Duration::from_millis(ms)), cx)
+        });
+        w.draw(cx).clear(cx);
+        let image = w.render_to_image().expect("read motion frame");
+        let image =
+            image::imageops::crop_imm(&image, 0, 0, scaled(width), scaled(height)).to_image();
+        image
+            .save(out.join(format!("motion-{name}-125.png")))
+            .expect("save motion frame");
+        // Measure the solid blue core of the underline, independent of text.
+        let blue = |x: &u32| {
+            let [r, g, b, _] = image.get_pixel(*x, scaled(173)).0;
+            b.saturating_sub(r) > 80 && g < 150
+        };
+        let mut xs = (scaled(210)..scaled(745)).filter(blue);
+        let a = xs.next().expect("marker start");
+        let b = xs.next_back().expect("marker end");
+        println!("motion-{name} 125% underline={a}..{b}");
+        [a as f32, b as f32]
+    };
+    w.draw(cx).clear(cx);
+    ribbon.update(cx, |r, cx| {
+        r.set_reduce_motion(false, cx);
+        r.set_capture_time(Some(start), cx);
+        assert!(r.select_tab("tab.layout".into(), w, cx).unwrap());
+    });
+    let home = frame("start", 0, w, cx);
+    let mid = frame("mid", 90, w, cx);
+    let layout = frame("end", 180, w, cx);
+    assert!(layout[0] > home[1]);
+    for i in 0..2 {
+        assert!((mid[i] - (home[i] * 0.125 + layout[i] * 0.875)).abs() <= 1.);
+    }
+    ribbon.update(cx, |r, cx| {
+        r.select_tab("tab.insert".into(), w, cx).unwrap()
+    });
+    let before = frame("interrupt", 220, w, cx);
+    ribbon.update(cx, |r, cx| r.select_tab("tab.home".into(), w, cx).unwrap());
+    assert_eq!(frame("retarget", 220, w, cx), before);
+    let settled = frame("settled", 400, w, cx);
+    for i in 0..2 {
+        assert!((settled[i] - home[i]).abs() <= 1.);
+    }
+    ribbon.update(cx, |r, cx| {
+        r.set_minimized(true, w, cx);
+        assert!(r.open_temporary_body("tab.home".into(), w, cx));
+    });
+    frame("opening", 420, w, cx);
+    frame("open", 580, w, cx);
+    ribbon.update(cx, |r, cx| assert!(r.close_temporary_body(w, cx)));
+    frame("closing", 630, w, cx);
+    ribbon.update(cx, |r, cx| {
+        assert!(r.open_temporary_body("tab.home".into(), w, cx))
+    });
+    frame("reopen", 630, w, cx);
+    frame("restored", 810, w, cx);
+    ribbon.update(cx, |r, cx| {
+        r.set_minimized(false, w, cx);
+        r.set_capture_time(None, cx);
+    });
 }
 
 // Dispatch only to the hidden GPUI window. The stationary Small copy keeps

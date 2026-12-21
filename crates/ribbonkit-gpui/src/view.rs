@@ -84,6 +84,22 @@ impl Ribbon {
         let handle = self.handles.get(target);
         let theme = &self.options.theme;
         let colors = theme.colors();
+        // A closing popup reuses the measured faces only. Its controls have
+        // no input listeners, focus handles or AccessKit identities.
+        if self.transitions.closing() && !matches!(target, Target::Tab(_)) {
+            let enabled = match target {
+                Target::Placement(id) => self.session.placement_state(id),
+                _ => self.session.state(target),
+            }
+            .is_ok_and(|s| s.enabled);
+            return Control::new(
+                self.place(bounds, parent)
+                    .id(node.element.clone())
+                    .opacity(theme.control_opacity(enabled))
+                    .text_color(ink(colors.primary_text)),
+                false,
+            );
+        }
         let enabled = handle.is_some();
         let (element, public) = if let Target::Group(id) = target {
             let name = self.options.ids.node("group-opener", id.as_str());
@@ -191,12 +207,14 @@ impl Ribbon {
             .aria_position_in_set(index)
             .child(self.label(node, header.label, header.target, theme.metrics().font));
         if self.session.selected_tab() == Some(&header.id) {
-            let marker = self.view.layout.marker.unwrap();
-            leaf.button = leaf.button.child(
-                self.place(marker, header.target)
-                    .rounded(px(marker.height / 2.))
-                    .bg(ink(colors.selected_tab_underline)),
-            );
+            if self.transitions.marker().is_none() {
+                let marker = self.view.layout.marker.unwrap();
+                leaf.button = leaf.button.child(
+                    self.place(marker, header.target)
+                        .rounded(px(marker.height / 2.))
+                        .bg(ink(colors.selected_tab_underline)),
+                );
+            }
         } else if leaf.enabled {
             let marker = header.hover_marker;
             let hover = ink(colors.hover_tab_underline);
@@ -393,12 +411,14 @@ impl Ribbon {
         let key = Target::Group(group.id.clone());
         let node = &self.view.nodes[&key];
         let enabled = enabled && self.session.state(&key).unwrap().enabled;
-        let button = self
-            .place(group.bounds, panel)
-            .id(node.id.clone())
-            .accessibility_id(node.id.clone())
-            .role(Role::Group)
-            .aria_label(node.name.clone());
+        let button = self.place(group.bounds, panel).id(node.id.clone()).when(
+            !self.transitions.closing(),
+            |b| {
+                b.accessibility_id(node.id.clone())
+                    .role(Role::Group)
+                    .aria_label(node.name.clone())
+            },
+        );
         let button = if let Some(b) = self.opener(&group.id) {
             button.child(self.collapsed_button(group, b, cx))
         } else {
@@ -517,13 +537,20 @@ impl Ribbon {
         let m = theme.metrics();
         let tab = Target::Tab(self.session.selected_tab().unwrap().clone());
         let enabled = self.session.state(&tab).unwrap().enabled;
-        let parent = Rect::new(0., layout.strip.height, layout.body.width, height);
+        let parent = Rect::new(
+            0.,
+            layout.strip.height - self.transitions.popup_y(),
+            layout.body.width,
+            height,
+        );
         let frame = m.frame(layout, layout.body.width);
         let button = div()
             .id(id.clone())
-            .accessibility_id(id.clone())
-            .role(Role::TabPanel)
-            .aria_label(self.view.nodes[&tab].name.clone())
+            .when(!self.transitions.closing(), |b| {
+                b.accessibility_id(id.clone())
+                    .role(Role::TabPanel)
+                    .aria_label(self.view.nodes[&tab].name.clone())
+            })
             .relative()
             .flex_none()
             .w_full()
@@ -565,25 +592,30 @@ impl Ribbon {
         focused: Option<&Target>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let epoch = self.temporary_epoch().unwrap();
+        let epoch = self.temporary_epoch();
         let layout = &self.view.layout;
         let m = self.options.theme.metrics();
         let height = f32::from(bounds.size.height);
         let mut card = m.frame(layout, layout.body.width).card;
-        card.top -= layout.strip.height;
+        card.top += self.transitions.popup_y() - layout.strip.height;
         card.height = (card.height + height - layout.body.height).max(0.);
         let id = self.view.panel.as_ref().unwrap();
         let mut panel = self.panel(id, focused, height, cx);
         panel.language = self.options.resources.language();
         let owner = cx.weak_entity();
         let focus = focused.cloned();
-        div()
-            .id(format!("{id}/temporary/{epoch}"))
+        let surface = div()
+            .id(format!("{id}/temporary/{}", epoch.unwrap_or_default()))
             .relative()
             .size_full()
-            .occlude()
+            .when(self.transitions.popup_y() != 0., |d| d.overflow_hidden())
             .child(self.body_card(card))
-            .child(panel)
+            .child(panel);
+        let Some(epoch) = epoch else {
+            return surface;
+        };
+        surface
+            .occlude()
             .when(self.groups.open.is_some(), |d| {
                 d.child(
                     gpui::canvas(
@@ -661,7 +693,6 @@ impl Ribbon {
 impl Render for Ribbon {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_scale(window, cx);
-        self.prepare_motion(cx);
         if let Some(stats) = &mut self.cache.stats {
             stats.renders += 1;
             stats.last_render = Some(std::time::Instant::now());
@@ -677,6 +708,7 @@ impl Render for Ribbon {
         {
             self.dismiss_temporary(false, window, cx);
         }
+        self.prepare_motion(window, cx);
         self.keyboard_focus = if window.last_input_was_keyboard() {
             focused.clone()
         } else {
@@ -718,13 +750,48 @@ impl Ribbon {
             .iter()
             .find(|h| Some(&h.id) == header)
             .map(|h| (Target::Tab(h.id.clone()), h.target));
-        let content = div().children(
+        let mut content = div().children(
             layout
                 .headers
                 .iter()
                 .enumerate()
                 .map(|(i, h)| self.header(i, h, frame.strip, cx)),
         );
+        if self.transitions.marker().is_some() {
+            // Paint above the hover bars in the moving subtree. The strip has
+            // already applied the scroll offset, direction and stationary mask.
+            let owner = cx.weak_entity();
+            let rtl = options.direction == Direction::Rtl;
+            let color = ink(colors.selected_tab_underline);
+            content = content.child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        let entity = owner.upgrade()?;
+                        let r = entity.read(cx);
+                        let marker = r.transitions.marker().or(r.view.layout.marker)?;
+                        let start = px(marker.start - frame.strip.start);
+                        let x = if rtl {
+                            bounds.right() - start - px(marker.width)
+                        } else {
+                            bounds.left() + start
+                        };
+                        Some(gpui::Bounds::new(
+                            gpui::point(x, bounds.top() + px(marker.top - frame.strip.top)),
+                            gpui::size(px(marker.width), px(marker.height)),
+                        ))
+                    },
+                    move |_, rect, w, _| {
+                        if let Some(rect) = rect {
+                            w.paint_quad(
+                                gpui::fill(rect, color).corner_radii(rect.size.height / 2.),
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
         let strip: Stateful<Div> = div()
             .id(options.ids.strip.clone())
             .accessibility_id(options.ids.strip.clone())

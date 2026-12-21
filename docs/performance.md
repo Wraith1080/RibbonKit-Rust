@@ -621,6 +621,59 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3g-retention-02
 ```
 
+## M3-H tab and surface motion
+
+On 21 December 2026 the [M3-H worktree](m3.md#m3-h-verification) based on `92d333e` ran on the ThinkPad P14s Gen 6, Windows 11 build 26300, Rust 1.100.1 x64 MSVC, GPUI 0.3.0, 125%. The ordinary release sampler checked SHA-256 and the actual renderer on every launch. All nine active samples reported AC and hardware Intel(R) Graphics, driver 32.0.101.8804. No concurrent builds, captures or UI Automation polling. The [separate Windows tests](m3.md#m3-h-verification) measure moving command bounds and interrupt a temporary close.
+
+These are medians of three fresh processes per workload, except for the maximum across all three. Times measure root render callback spacing. The active ribbon case now repeatedly interrupts the selection marker and incoming content. The scroll case still uses the Inline only fixture. The resize sweep keeps the same tab and fixed layout throughout.
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ribbon scroll | 158.13 | 0.352 | 97.7 | 69.2 | 114 / 114 | 16.67 | 17.96 | 19.02 | 35.32 |
+| Ribbon | 161.42 | 0.547 | 99.4 | 71.1 | 360 / 360 | 16.67 | 17.32 | 18.67 | 21.10 |
+| Ribbon resize | 170.86 | 2.773 | 105.2 | 76.9 | 605 / 605 | 9.79 | 12.94 | 16.75 | 19.27 |
+
+**Scrolling.** P95 was 17.98, 17.96 and 17.27 ms. The 35.32 ms interval occurred in the first run. Subsequent maxima were 19.02 and 18.10 ms. Four animated cycles made 82, 81 and 83 frame requests. Two instant cycles per process made zero. Last render entry after reversal took 161.26–176.32 ms with motion and 3.60–15.70 ms without. Median handler P95 was 65.9 µs. All 18 settled samples recorded zero root renders, ribbon renders, motion requests, selections and clicks. The fixture kept 29 cache entries and 20 handles without new projections, intrinsic requests or misses.
+
+**Active ribbon.** P95 was 17.24, 17.32 and 17.39 ms. Each process completed 45 cycles, 360 transitions, 180 clicks and executions, and 90 selections. Each returned to Home with Bold unchecked, 16 cache entries and 13 handles. The 90 projections matched the selection count. Each run had one intrinsic miss. The motion updates increased notifications to 356 from 180 in a 360-transition M3-G run. Root and ribbon renders remained one per step. Median handler and issue-to-render P95 were 95.1 and 258.1 µs.
+
+**Resize.** P95 was 12.94, 12.06 and 13.67 ms. Each sweep crossed the clipping threshold and restored width 1000, 15 entries and 13 handles without new projections, intrinsic requests or misses. The five-second private memory samples were 74.3, 74.3 and 74.2 MiB. The median P95 was 1.68 ms above [M3-G](#m3-g-minimized-ribbon), triggering the paired check below.
+
+**Idle.** All six traced runs reported zero root renders. The three Foundations samples also recorded zero child renders, notifications, arrangements and text requests. Median CPU, working set and private memory were 0.078%, 95.7 MiB and 67.9 MiB on the idle page and 0.059%, 96.5 MiB and 68.1 MiB on Foundations. Both CPU medians were slightly above M3-G's 0.020% with no redraws.
+
+**Recovery.** The five-cycle process started at 78.2 MiB private memory. Five-second samples were 74.3, 73.9, 73.9, 73.4 and 77.5 MiB. All five restored width 1000 without clipping, 16 entries and 13 handles. Cycles 3 and 4 ended their active phase on View with three handles before the reset to Home. Only the first active phase missed the text cache once. Resize P95 ranged from 11.53 to 14.17 ms with zero new projections or intrinsic requests. No measured active, resize or scroll interval exceeded 50 ms in the 16 standalone processes.
+
+| Active cycle | Transitions | P50 ms | P95 ms | P99 ms | Max ms | Handler P95 µs | Issue to render P95 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 360 | 16.67 | 17.54 | 18.70 | 20.52 | 104.4 | 316.8 |
+| 2 | 360 | 16.66 | 17.36 | 18.78 | 19.69 | 88.9 | 252.0 |
+| 3 | 359 | 16.67 | 17.33 | 18.98 | 35.12 | 102.4 | 274.4 |
+| 4 | 359 | 16.67 | 17.33 | 18.61 | 33.99 | 85.0 | 249.3 |
+| 5 | 357 | 16.67 | 17.41 | 18.66 | 35.16 | 86.9 | 252.7 |
+
+To reproduce the standalone samples, choose fresh names under ignored `artifacts/measurements`.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='D9A6AF31531A87BC3E77B03BCD92E87EA3D4EF78FAE4F9BD668DCAAECB60CC35' }
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-scroll,ribbon,ribbon-resize -Repeat 3 -RunName m3h-controls-01
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -Repeat 3 -RunName m3h-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3h-retention-01
+```
+
+### M3-H resize comparison against M3-G
+
+Repeated `ribbon-resize` using the [isolated comparison procedure](#reproduce-the-comparison) in ignored `artifacts/m3h-comparison`. The preserved M3-G executable and ordinary M3-H build alternated G/H, H/G, G/H at one path. All six runs verified the release hashes, AC, hardware Intel(R) Graphics and driver 32.0.101.8804. All restored width 1000, 15 entries and 13 handles with zero new projections, intrinsic requests or misses.
+
+| Build | P95 trials ms | Median P95 ms | Median P99 ms | Max ms | Median CPU % | Median private MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| M3-G | 10.97, 11.67, 11.50 | 11.50 | 16.60 | 25.14 | 3.242 | 75.7 |
+| M3-H | 12.44, 10.98, 11.87 | 11.87 | 16.61 | 17.58 | 3.359 | 75.8 |
+
+The matched median P95 difference was **+0.37 ms** (3.2%), below the 1.15 ms review threshold. Median CPU was 0.117 percentage points higher. The first pair had a 1.47 ms difference, the second favored H by 0.69 ms and the third differed by 0.37 ms. Keep watching resize variability and CPU. The matched M2-G integration comparison and dedicated surface workloads remain in M3-I.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

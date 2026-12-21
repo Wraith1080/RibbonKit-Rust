@@ -29,12 +29,18 @@ pub struct ScrollState {
 #[derive(Default)]
 pub(crate) struct Motion {
     pub(super) time: Option<Instant>,
+    #[cfg(feature = "visual-tests")]
+    capture_time: Option<Instant>,
     pending: Cell<bool>,
     pub(crate) requests: Cell<u64>,
 }
 
 impl Motion {
-    pub(super) fn request(&self, owner: &WeakEntity<Ribbon>, window: &Window, count: bool) {
+    pub(crate) fn request(&self, owner: &WeakEntity<Ribbon>, window: &Window, count: bool) {
+        #[cfg(feature = "visual-tests")]
+        if self.capture_time.is_some() {
+            return;
+        }
         if self.pending.replace(true) {
             return;
         }
@@ -67,11 +73,12 @@ impl Ribbon {
         }
     }
 
-    /// Opt this mount out of motion. Enabling the preference finishes both
-    /// pending moves immediately, without changing GPUI's global preference.
+    /// Finish all pending moves immediately when opting out, without changing
+    /// GPUI's global preference.
     pub fn set_reduce_motion(&mut self, value: bool, cx: &mut Context<Self>) {
         self.options.reduce_motion = value;
         if value && self.gliding() {
+            self.transitions = Default::default();
             self.strip.0.borrow_mut().sample(None);
             self.body.0.borrow_mut().sample(None);
             if let Some(f) = &self.groups.open {
@@ -82,7 +89,8 @@ impl Ribbon {
     }
 
     fn gliding(&self) -> bool {
-        self.strip.0.borrow().glide.is_some()
+        self.transitions.active()
+            || self.strip.0.borrow().glide.is_some()
             || self.body.0.borrow().glide.is_some()
             || self
                 .groups
@@ -92,13 +100,33 @@ impl Ribbon {
     }
 
     pub(crate) fn motion_start(&self, cx: &App) -> Option<Instant> {
-        (!self.options.reduce_motion && !cx.reduce_motion()).then(|| cx.background_executor().now())
+        if self.options.reduce_motion || cx.reduce_motion() {
+            return None;
+        }
+        #[cfg(feature = "visual-tests")]
+        if let Some(time) = self.motion.capture_time {
+            return Some(time);
+        }
+        Some(cx.background_executor().now())
     }
 
-    pub(crate) fn prepare_motion(&mut self, cx: &App) {
-        // Both prepaints sample the same instant, after validating their geometry.
+    /// Drive the hidden capture window explicitly, without scheduling live frames.
+    #[cfg(feature = "visual-tests")]
+    #[doc(hidden)]
+    pub fn set_capture_time(&mut self, time: Option<Instant>, cx: &mut Context<Self>) {
+        self.motion.capture_time = time;
+        cx.notify();
+    }
+
+    pub(crate) fn prepare_motion(&mut self, window: &Window, cx: &Context<Self>) {
+        // The two viewports validate their geometry before using this same instant.
         if self.gliding() {
             self.motion.time = self.motion_start(cx);
+            self.transitions.sample(self.motion.time);
+            if self.transitions.active() {
+                self.motion
+                    .request(&cx.weak_entity(), window, self.options.diagnostics);
+            }
         }
     }
 }

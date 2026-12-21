@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+visual-tests = []
+
 [dependencies]
 gpui.workspace = true
 ribbonkit-core = { path = "../ribbonkit-core" }

@@ -103,6 +103,8 @@ The [scroll buttons](docs/m3.md#independent-scrollers) appear automatically on f
 
 [Scroll motion](docs/m3.md#m3-e-implementation) lasts 160 ms for a button or wheel step. Reverse during a glide, then try **Reduce motion** for immediate steps. Direct pixel input and focus reveal always move immediately. **Inspect** shows the current offsets and any pending destination. Hosts can opt out through `RibbonOptions::reduce_motion(true)` at construction or `Ribbon::set_reduce_motion` at runtime. GPUI's application preference also disables animation.
 
+Try [tab and temporary body motion](docs/m3.md#m3-h-implementation) in **Adaptive** with **Width · Auto**. Switch quickly between Home, Page layout and Insert. The underline changes position and width, and only incoming commands move inside the card. Double-click Home to minimize, click Home once, press Escape and immediately reopen it. **Reduce motion** makes all three transitions instant. A host that changes the ribbon's width on selection, as **Width · Full** does, also gets an immediate tab change when the strip moves.
+
 Focus **Home** and use Left or Right to change tabs. Press Down to enter the commands. Arrows follow the displayed columns, including in RTL. Home and End move to the first and last eligible control in the current group. From the large Bold button, press Down to reach the Font launcher. Hold Space and press Escape before releasing Space to cancel. Press Escape again to return to the tab strip. Tab and Shift+Tab continue through the surrounding app.
 
 On **Ctrl+5**, click either Bold button. Both buttons change together and the execution count increases once. Use **Check Bold** or **Disable Bold** to change the command from the host without executing it. Paste and the Font launcher record actions without touching the clipboard or opening a dialog.
@@ -126,7 +128,7 @@ cargo run --locked -p showcase --features visual-tests -- --capture
 
 The last command exercises Windows D3D11 readback in a hidden window. It overwrites twelve PNGs in `artifacts/dpi`. Inspect motion, typography and the popup at four simulated scales. Running Cargo with different features replaces the top-level debug executable. Build the normal profile again before benchmarking.
 
-Use `cargo run --offline --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 88 images under `artifacts/foundation` cover seven fixed and fourteen adaptive scenes at four scales, plus four narrow pointer states at 125%. The minimized scenes show light Compact LTR and dark Touch RTL with the temporary panel closed and open, including a nested Clipboard flyout.
+Use `cargo run --offline --locked -p showcase --features visual-tests -- --capture-foundation` to check the reusable ribbon. The 99 images under `artifacts/foundation` cover seven fixed and fourteen adaptive scenes at four scales, plus four narrow pointer states and eleven motion frames at 125%. The minimized scenes show light Compact LTR and dark Touch RTL with the temporary panel closed and open, including a nested Clipboard flyout. The motion frames use a controlled clock to check the underline and interrupt a tab change and a temporary close.
 
 On Windows, build the ordinary showcase before running the [Foundations interaction test](scripts/Test-Foundation.ps1). Leave its window visible and untouched. The script opens its own process, sends mouse and key messages to that window and reads both Bold controls through Windows UI Automation. It checks the fixed and inline sequences, then verifies collapsed groups, minimization, focus return, stale providers, dismissal and click counts. Use `-Flyouts` or `-Minimized` to run either set of checks separately. The script closes its test window when finished.
 
@@ -134,10 +136,11 @@ On Windows, build the ordinary showcase before running the [Foundations interact
 .\scripts\Use-Workspace.ps1
 cargo build --locked -p showcase
 .\scripts\Test-Foundation.ps1 -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
+.\scripts\Test-Foundation.ps1 -Motion -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 .\scripts\Test-Foundation.ps1 -Accessibility -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 ```
 
-Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. Add `-Native` to exercise the system caption. The separate `-Accessibility` audit opens Foundations, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
+Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. Add `-Native` to exercise the system caption. Use `-Motion` separately to sample moving command bounds, reverse a dismissal and compare with reduced motion. The separate `-Accessibility` audit opens Foundations, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
 
 ## Measure integrated graphics
 

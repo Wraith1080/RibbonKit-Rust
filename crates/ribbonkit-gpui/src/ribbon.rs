@@ -24,7 +24,7 @@ pub(super) type Sink = Rc<dyn Fn(Activation, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RibbonDiagnostics {
     pub renders: u64,
-    /// Next-frame requests for animation, coalesced across both rows.
+    /// Next-frame requests for animation, coalesced across all active tracks.
     pub motion_requests: u64,
     /// Start of the most recent ribbon render, before layout and paint.
     pub last_render: Option<std::time::Instant>,
@@ -51,6 +51,7 @@ pub struct Ribbon {
     pub(super) header_anchor: HeaderAnchor,
     pub(super) body: Scroll,
     pub(super) motion: Motion,
+    pub(super) transitions: crate::transitions::Transitions,
     pub(super) groups: crate::flyout::Groups,
     pub(super) minimize: crate::minimized::Minimize,
     pub(super) keyboard_focus: Option<Target>,
@@ -86,6 +87,7 @@ impl Ribbon {
             header_anchor: HeaderAnchor::default(),
             body: Scroll::default(),
             motion: Motion::default(),
+            transitions: Default::default(),
             groups: Default::default(),
             keyboard_focus: None,
             handles: HashMap::new(),
@@ -103,6 +105,10 @@ impl Ribbon {
                 this.cancel_press(cx);
                 this.strip.interrupt();
                 this.body.interrupt();
+                if this.transitions.active() {
+                    this.transitions = Default::default();
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -160,7 +166,16 @@ impl Ribbon {
         let previous = self.session.selected_tab().cloned();
         let changed = self.session.dispatch(Input::SelectTab(id))?.changed;
         if changed {
+            let from = self.transitions.marker().or(self.view.layout.marker);
             self.refresh(window, cx);
+            if !self.suspended
+                && self.strip.width() > 0.
+                && let Some(start) = self.motion_start(cx)
+                && let (Some(from), Some(to)) = (from, self.view.layout.marker)
+            {
+                let incoming = !self.is_minimized() && !self.view.layout.groups.is_empty();
+                self.transitions.select(from, to, incoming, start);
+            }
             self.notify(previous, cx);
         }
         Ok(changed)
@@ -244,6 +259,7 @@ impl Ribbon {
     pub fn set_direction(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if self.options.direction != direction {
             self.options.direction = direction;
+            self.transitions = Default::default();
             self.invalidate_input();
             cx.notify();
         }
@@ -258,6 +274,7 @@ impl Ribbon {
         if value {
             self.dismiss_temporary(false, window, cx);
             self.close_flyout(false, window, cx);
+            self.transitions = Default::default();
         }
         if value && let Some(inline) = &mut self.view.inline {
             inline.suspend();
@@ -305,6 +322,7 @@ impl Ribbon {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.transitions = Default::default();
         let previous = self.project(window);
         self.reconcile_focus(Some(&previous), window, cx);
     }

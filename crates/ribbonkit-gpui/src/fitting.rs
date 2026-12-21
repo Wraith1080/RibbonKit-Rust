@@ -299,10 +299,11 @@ impl Element for FittedRibbon {
         child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
         child.prepaint_at(bounds.origin, window, cx);
         let entity = self.ribbon.upgrade()?;
-        if entity.read(cx).is_temporary_body_open() {
+        if entity.read(cx).is_temporary_body_open() || entity.read(cx).transitions.closing() {
             let overlay = entity.update(cx, |r, cx| {
                 let Some(body) = r.temporary_bounds(bounds, clip, window) else {
                     r.close_temporary_body(window, cx);
+                    r.transitions = Default::default();
                     return None;
                 };
                 Some((
