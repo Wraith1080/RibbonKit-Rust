@@ -433,7 +433,7 @@ fn main() {
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
             _ => {
                 panic!(
-                    "Use --native or --probe=idle|foundation|motion|scroll|resize|ribbon|ribbon-resize|ribbon-retention"
+                    "Use --native or --probe=<workload>. See README.md for the measurement workloads."
                 )
             }
         }

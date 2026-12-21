@@ -144,7 +144,9 @@ fn body_neighbor(ribbon: &Ribbon, current: &Target, movement: Move) -> Option<Ta
 }
 
 impl Ribbon {
-    pub(super) fn focused_target(&self, window: &Window) -> Option<Target> {
+    /// Focused authored target in this mount, including commands inside an
+    /// open surface. Host controls and the minimize toggle have no authored ID.
+    pub fn focused_target(&self, window: &Window) -> Option<Target> {
         self.handles
             .iter()
             .find(|(_, h)| h.is_focused(window))

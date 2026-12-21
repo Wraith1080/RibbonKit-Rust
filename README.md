@@ -140,7 +140,9 @@ cargo build --locked -p showcase
 .\scripts\Test-Foundation.ps1 -Accessibility -Profile debug -ExpectedAdapter 'Intel(R) Graphics'
 ```
 
-Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. Add `-Native` to exercise the system caption. Use `-Motion` separately to sample moving command bounds, reverse a dismissal and compare with reduced motion. The separate `-Accessibility` audit opens Foundations, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes. Keep the test app in the foreground to include focus notifications. Background runs report the skipped check.
+Use `-Profile release` after building with `--release`. Supply `-ExpectedAdapter 'Intel(R) Graphics'` on the reference laptop to check the actual renderer. Add `-Native` to exercise the system caption. Use `-Motion` separately to sample moving command bounds, reverse a dismissal and compare with reduced motion. The separate `-Accessibility` audit opens Foundations, attaches after keyboard navigation, subscribes to Windows events and exercises language and state changes.
+
+Add `-Foreground` to request foreground activation of the test window once at startup. Windows can deny the request. Keep the test app in front to include focus notifications. Check the log for actual focus results and any skipped checks.
 
 ## Measure integrated graphics
 
@@ -156,19 +158,24 @@ Omit `-Workload` to run the original four workloads. The `foundation` workload n
 
 ### Measure the reusable ribbon
 
-The four extra workloads are opt-in. Build the ordinary release binary first. Each log records its SHA-256, the actual hardware renderer, callback intervals and process samples. Use `-ExpectedHash` when comparing saved builds.
+The seven ribbon workloads are opt-in. Build the ordinary release binary first. Each log records its SHA-256, the actual hardware renderer, callback intervals and process samples. Use `-ExpectedHash` when comparing saved builds.
 
 ```powershell
 .\scripts\Use-Workspace.ps1
 cargo build --offline --locked --release
 .\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon,ribbon-resize,ribbon-scroll -Repeat 3 -RunName controls-01
 .\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload ribbon-retention -RunName retention-01
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload adaptive-resize,ribbon-surfaces -Repeat 3 -RunName adaptive-01
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload adaptive-retention -RunName adaptive-recovery-01
 ```
 
 - `ribbon` focuses and activates both Bold placements, activates Paste and the Font launcher, and selects View and Home. Check completed cycles, any partial cycle, handler time and elapsed time to the ribbon render callback. The harness checks actual command counts, selection changes and the resulting toggle and tab state.
 - `ribbon-resize` leaves 108 logical pixels on either side of the ribbon to exercise both clipping and fitting while resizing. The sampler checks the sweep and records memory five seconds after restoration.
 - `ribbon-scroll` uses the narrow adaptive sample. It presses both rows' chevrons, reverses, interrupts with a pixel pan and reveals distant items. Four animated cycles and two immediate cycles include separate checks for idle renders. Interval percentiles cover the animated portions only.
 - `ribbon-retention` runs five interaction, resize and recovery cycles in one process, taking about 100 seconds. `-Repeat` always launches fresh processes.
+- `adaptive-resize` changes the editor width inside a fixed window. Three round trips check every measured tier, overflow and identical choices when growing. The warm sweep must reuse existing measurements.
+- `ribbon-surfaces` runs three cycles of docked and temporary groups. Each checks two Bold toggles, a launcher, Copy, focus return, interrupted dismissal and tab switching. Only continuous animation periods contribute intervals.
+- `adaptive-retention` runs five cycles in one process. Each combines a width sweep, surface actions, Indonesian Touch and English Compact layouts. It checks idle flyout and minimized states, restores Home and samples memory after five seconds.
 
 Keep the window visible and untouched throughout each run. Each `long_interval` entry identifies a gap over 50 ms. Callback intervals, handler time and time to enter the next render measure different parts of the pipeline. See [M2-G measurements](docs/performance.md#m2-g-measurements) for limitations.
 

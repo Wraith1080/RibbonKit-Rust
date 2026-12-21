@@ -674,10 +674,113 @@ Repeated `ribbon-resize` using the [isolated comparison procedure](#reproduce-th
 
 The matched median P95 difference was **+0.37 ms** (3.2%), below the 1.15 ms review threshold. Median CPU was 0.117 percentage points higher. The first pair had a 1.47 ms difference, the second favored H by 0.69 ms and the third differed by 0.37 ms. Keep watching resize variability and CPU. The matched M2-G integration comparison and dedicated surface workloads remain in M3-I.
 
+## M3-I integration
+
+On 21 December 2026 the ThinkPad P14s Gen 6 ran the [M3-I worktree](m3.md#m3-i-verification) based on `623771f` and the preserved M2-G executable from `9c9bfe2`. Windows 11 build 26300, 125%, Rust 1.100.1 x64 MSVC, GPUI 0.3.0. After reconnecting AC, every matched process reported Online, hardware Intel(R) Graphics and driver 32.0.101.8804. The sampler checked these ordinary release SHA-256 values before launch.
+
+| Build | SHA-256 |
+| --- | --- |
+| M2-G | `28D1BBD2D038268CC6F5B85F65AE09FF277E4FB439206FFEEB1B07531E2D6B2A` |
+| M3-I | `295C79887CDFB7BD093314677A9EF0DA3E6082CF7C6CED9C43D7488999B8DBBB` |
+
+### Matched fixed workloads
+
+Used the [isolated procedure](#reproduce-the-comparison) with `artifacts/m3i-comparison` as the base, `artifacts/m3a-m2g-9c9bfe2/ribbonkit-showcase.exe` and `target/release/ribbonkit-showcase.exe` as sources and `-Workload motion,scroll,resize,ribbon,ribbon-resize`. Alternated M2/M3, M3/M2, M2/M3. All 30 fresh processes used the same executable path and filename. No active trace, builds, captures or UI Automation polling ran concurrently. Each workload settled for two seconds before six seconds of sampling.
+
+| Workload | M2-G P95 trials ms | M3-I P95 trials ms | Median change ms | Change |
+| --- | --- | --- | ---: | ---: |
+| motion | 17.65, 17.64, 17.50 | 17.86, 17.76, 17.92 | +0.22 | 1.2% |
+| scroll | 17.60, 17.65, 17.54 | 17.45, 17.46, 17.56 | -0.14 | -0.8% |
+| resize | 10.55, 9.80, 9.87 | 10.88, 9.82, 9.90 | +0.03 | 0.3% |
+| ribbon | 17.67, 17.61, 17.60 | 17.49, 17.45, 17.66 | -0.12 | -0.7% |
+| ribbon-resize | 9.69, 9.66, 10.02 | 10.51, 9.93, 10.18 | +0.49 | 5.1% |
+
+All five differences are below the [review threshold](m3.md#intel-performance-review). Ribbon resize rose by 0.49 ms and 0.062 percentage points of CPU. The three pairs each showed a small increase, worth monitoring. The 12.94 ms standalone M3-H figure came from a different set of launches. The contemporaneous M2-G measurement is the comparison here.
+
+Tables use the median of each run's statistics and the largest observed maximum. Times measure root render callback spacing. They do not measure screen presentation, GPU utilization or physical input latency.
+
+**M2-G in this comparison**
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| motion | 143.11 | 0.487 | 97.4 | 69.8 | 359 / – | 16.68 | 17.64 | 18.28 | 36.06 |
+| scroll | 150.26 | 0.857 | 100.1 | 71.9 | 360 / – | 16.67 | 17.60 | 18.62 | 37.52 |
+| resize | 151.51 | 2.597 | 107.5 | 78.4 | 863 / – | 6.70 | 9.87 | 16.52 | 23.57 |
+| ribbon | 149.13 | 0.547 | 100.4 | 72.4 | 360 / 360 | 16.67 | 17.61 | 18.45 | 33.97 |
+| ribbon-resize | 147.43 | 2.670 | 104.5 | 76.3 | 848 / 848 | 6.85 | 9.69 | 16.66 | 21.44 |
+
+**M3-I in this comparison**
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| motion | 143.89 | 0.468 | 92.0 | 64.2 | 359 / – | 16.70 | 17.86 | 19.12 | 34.87 |
+| scroll | 150.71 | 0.624 | 94.7 | 66.5 | 361 / – | 16.67 | 17.46 | 18.29 | 34.80 |
+| resize | 150.65 | 2.556 | 107.5 | 79.8 | 813 / – | 7.17 | 9.90 | 16.72 | 23.24 |
+| ribbon | 149.09 | 0.565 | 99.8 | 71.5 | 359 / 359 | 16.65 | 17.49 | 18.27 | 35.81 |
+| ribbon-resize | 148.78 | 2.732 | 104.5 | 76.0 | 826 / 826 | 7.08 | 10.18 | 16.27 | 18.46 |
+
+Active M2-G completed 360, 359 and 361 transitions. M3-I completed 361, 359 and 357. All command, selection, partial-cycle and toggle checks passed. M3-I also animates interrupted tab changes during this workload. Median handler P95 changed from 84.1 to 94.5 µs and issue-to-render P95 from 283.1 to 302.4 µs. These small increases did not increase the median root interval P95. All fixed ribbon sweeps restored width 1000, 15 cache entries and 13 handles without new projections, intrinsic requests or misses. Five-second private memory samples were 74.2, 75.9 and 77.3 MiB for M2-G and 65.3, 73.2 and 75.9 MiB for M3-I. The largest matched interval was 37.52 ms on M2-G scrolling.
+
+### Adaptive measurements
+
+Three fresh runs per workload used the normal release executable at the workspace path. The scroll and surface probes time continuous animation segments separately from intentional pauses. The resize probe issues one new child width per root render. It ends after three complete round trips, which took 6.27–6.29 s here. The window remains 1000 logical pixels wide. The fixed ribbon resize workload above exercises a different path by resizing the native window.
+
+| Workload | First callback ms | CPU % | Working set MiB | Private MiB | Root / ribbon renders | P50 ms | P95 ms | P99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ribbon-scroll | 149.71 | 0.410 | 97.8 | 69.1 | 116 / 116 | 16.67 | 17.38 | 18.27 | 20.03 |
+| adaptive-resize | 149.15 | 0.779 | 100.1 | 71.7 | 374 / 374 | 16.65 | 17.54 | 18.75 | 35.04 |
+| ribbon-surfaces | 147.18 | 0.449 | 98.6 | 70.1 | 192 / 192 | 16.66 | 17.79 | 18.49 | 36.02 |
+
+- **Scrolling.** Four animated cycles requested 87, 84 and 83 frames. Two immediate cycles per run requested zero. Final render entry after reversal took 160.45–175.97 ms animated and 1.76–11.20 ms immediate. Median handler P95 was 82.7 µs. All 18 settled checks recorded zero root renders, child renders, motion requests, clicks and selections. The fixture kept 29 entries and 20 handles.
+- **Adaptive resize.** Each process visited 63 widths 373 times in total, with five reversals. All six measured combinations appeared, the first observed collapse was at a 444 logical pixel inner viewport and 63 visits had residual overflow. The first collapse sample is specific to the sampled widths. All return visits matched the original groups, viewport and extent. Each run made 748 row arrangements, zero new projections and zero intrinsic requests or misses. The full layout retained 31 entries and 22 handles.
+- **Surfaces.** Each process completed three cycles, 12 clicks, nine executions, six tab selections and three interrupted popup closes. This includes the event-only launcher and Copy. The median of three per-process P95s for the synchronous docked Font open call was 45.4 µs with only three observations per process. Each process recorded six projections, one intrinsic miss and 32 entries after visiting View. The narrowed dock retained 17 handles. All three restored samples recorded no renders, pending motion or open groups.
+
+### Idle and recovery
+
+All six traced samples recorded zero root renders. Foundations recorded zero ribbon renders, notifications, arrangements and text measurements. Median CPU, working set and private memory were 0.078%, 96.1 MiB and 68.2 MiB on idle and 0.039%, 96.5 MiB and 68.1 MiB on Foundations.
+
+**Fixed recovery.** The process started at 77.1 MiB private memory. All five cycles restored width 1000 with no clipping, 16 entries and 13 handles. Only the first active phase missed the text cache once. The third active P99 reached 33.52 ms. The four other cycles stayed between 18.52 and 19.02 ms. Continue tracking the occasional longer intervals. The timing data cannot identify missed presentations.
+
+| Cycle | Transitions | Active P50 / P95 / P99 ms | Max active ms | Handler / issue-to-render P95 µs | Resize P95 ms | Restored private MiB |
+| --- | ---: | --- | ---: | --- | ---: | ---: |
+| 1 | 359 | 16.63 / 17.84 / 18.73 | 34.34 | 102.7 / 428.7 | 10.11 | 75.3 |
+| 2 | 358 | 16.65 / 17.54 / 18.52 | 36.42 | 86.1 / 287.1 | 9.98 | 64.6 |
+| 3 | 356 | 16.66 / 17.87 / 33.52 | 36.28 | 105.3 / 470.4 | 10.18 | 77.1 |
+| 4 | 359 | 16.67 / 17.60 / 18.66 | 35.29 | 105.4 / 416.5 | 10.23 | 77.5 |
+| 5 | 359 | 16.67 / 17.73 / 19.02 | 35.83 | 102.0 / 422.1 | 10.12 | 73.9 |
+
+**Adaptive recovery.** The first callback took 145.95 ms. Private memory started at 77.8 MiB. Each cycle combined one 125-visit round trip, one surface cycle and a switch to Indonesian Touch and back to English Compact. Each warm width sweep had zero intrinsic requests. Each complete cycle made six projections, 165 intrinsic requests and 77 misses including the intentional settings changes. The open flyout, minimized ribbon and restored Home tab kept 19, 10 and 22 handles respectively. All three 300 ms idle checks in every cycle recorded zero renders. All five six-second recovery periods were quiet with 31 cache entries, 22 handles, no popup and no pending motion. Private memory was sampled five seconds into recovery.
+
+| Cycle | Root / ribbon renders | Active P50 / P95 / P99 ms | Max active ms | Restored private MiB |
+| --- | ---: | --- | ---: | ---: |
+| 1 | 193 / 193 | 16.69 / 17.91 / 33.30 | 34.26 | 69.7 |
+| 2 | 191 / 191 | 16.63 / 17.66 / 18.27 | 34.65 | 69.7 |
+| 3 | 194 / 194 | 16.68 / 17.58 / 18.42 | 18.50 | 69.5 |
+| 4 | 195 / 195 | 16.69 / 17.69 / 20.06 | 33.88 | 69.5 |
+| 5 | 191 / 191 | 16.66 / 17.66 / 18.68 | 35.62 | 69.4 |
+
+The first five seconds of adaptive recovery testing averaged 0.546% CPU with 99.1 MiB working set and 70.5 MiB private memory at the sample point. Active intervals exclude intentional waits. Across all 47 release processes no measured active interval exceeded 50 ms. These finite recovery checks cannot rule out longer-term retention.
+
+### Reproduce the additional M3-I runs
+
+Use fresh run names and substitute the hash of the release build being checked. The commands show the recorded build.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+$ErrorActionPreference='Stop'
+$params = @{ Profile='release'; ExpectedAdapter='Intel(R) Graphics'; ExpectedHash='295C79887CDFB7BD093314677A9EF0DA3E6082CF7C6CED9C43D7488999B8DBBB' }
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-scroll,adaptive-resize,ribbon-surfaces -Repeat 3 -RunName m3i-controls-01
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 @params -Workload idle,foundation -Repeat 3 -RunName m3i-idle-01
+Remove-Item Env:RIBBONKIT_TRACE_IDLE
+.\scripts\Measure-Showcase.ps1 @params -Workload ribbon-retention -RunName m3i-retention-01
+.\scripts\Measure-Showcase.ps1 @params -Workload adaptive-retention -RunName m3i-adaptive-retention-01
+```
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.
-- After a two-second settling timer, probes count root renders for six seconds per phase. [Ribbon scroll](#m3-e-scroll-motion) uses a timed sequence with separate pauses. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the initial timestamp. Motion repeats a 900 ms transition. The 400-cell grid travels up to 480 × 880 logical pixels. Resize alternates between widths of 820 and 1000 and can trigger extra callbacks between presentations. Programmatic scroll and resize bypass human input latency.
+- After a two-second settling timer, standard probes count root renders for six seconds per phase. [Ribbon scroll](#m3-e-scroll-motion) and the [adaptive probes](#adaptive-measurements) use scripted sequences with separate pauses or a fixed number of width visits. Intervals use monotonic timestamps and nearest-rank percentiles, excluding the initial timestamp. Motion repeats a 900 ms transition. The 400-cell grid travels up to 480 × 880 logical pixels. Resize alternates between widths of 820 and 1000 and can trigger extra callbacks between presentations. Programmatic scroll and resize bypass human input latency.
 - CPU is process CPU time divided by wall time and logical processor count over approximately the first five seconds. Working set and private bytes are instantaneous samples at the end of that interval. The new probes also sample at the start and after resize recovery.
 - Per-process GPU counters were unavailable in this environment. The original NVIDIA FrameView PresentMon_x64.exe 1.9.12728.0 attempt returned exit 1 with no usable capture. Display FPS, presentation latency and dropped frames remain unmeasured.
 

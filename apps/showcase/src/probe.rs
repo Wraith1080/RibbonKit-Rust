@@ -1,4 +1,5 @@
 //! Finite, opt-in runs for measuring render callbacks separately from screen presents.
+mod adaptive;
 mod ribbon;
 mod scroll;
 use crate::{
@@ -20,10 +21,13 @@ pub enum Workload {
     RibbonScroll,
     RibbonResize,
     RibbonRetention,
+    AdaptiveResize,
+    RibbonSurfaces,
+    AdaptiveRetention,
 }
 
 impl Workload {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 12] = [
         Self::Idle,
         Self::Foundation,
         Self::Motion,
@@ -33,6 +37,9 @@ impl Workload {
         Self::RibbonScroll,
         Self::RibbonResize,
         Self::RibbonRetention,
+        Self::AdaptiveResize,
+        Self::RibbonSurfaces,
+        Self::AdaptiveRetention,
     ];
 
     pub fn parse(name: &str) -> Self {
@@ -53,11 +60,22 @@ impl Workload {
             Self::RibbonScroll => "ribbon-scroll",
             Self::RibbonResize => "ribbon-resize",
             Self::RibbonRetention => "ribbon-retention",
+            Self::AdaptiveResize => "adaptive-resize",
+            Self::RibbonSurfaces => "ribbon-surfaces",
+            Self::AdaptiveRetention => "adaptive-retention",
         }
     }
 
     pub fn foundation(self) -> bool {
-        matches!(self, Self::Foundation | Self::Ribbon | Self::RibbonScroll) || self.constrained()
+        matches!(self, Self::Foundation | Self::Ribbon | Self::RibbonScroll)
+            || self.constrained()
+            || self.adaptive()
+    }
+    pub fn adaptive(self) -> bool {
+        matches!(
+            self,
+            Self::AdaptiveResize | Self::RibbonSurfaces | Self::AdaptiveRetention
+        )
     }
     pub fn constrained(self) -> bool {
         matches!(self, Self::RibbonResize | Self::RibbonRetention)
@@ -113,6 +131,8 @@ impl IdleSnapshot {
 }
 
 pub struct Probe {
+    pub(crate) child_width: Option<f32>,
+    sweep: Option<adaptive::Sweep>,
     pub(crate) notifications: usize,
     pub(crate) selections: usize,
     active: Option<Active>,
@@ -138,12 +158,16 @@ impl Showcase {
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |view, cx| {
-            let retention = workload == Workload::RibbonRetention;
-            let phases = if retention {
+            let retention = matches!(
+                workload,
+                Workload::RibbonRetention | Workload::AdaptiveRetention
+            );
+            let phases = if workload == Workload::RibbonRetention {
                 &[Workload::Ribbon, Workload::RibbonResize][..]
             } else {
                 std::slice::from_ref(&workload)
             };
+            let mut baseline = None;
             for cycle in 1..=if retention { 5 } else { 1 } {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 for &mode in phases {
@@ -152,6 +176,8 @@ impl Showcase {
                             Active::schedule(cx.entity(), window);
                         }
                         this.probe = Some(Probe {
+                            child_width: None,
+                            sweep: None,
                             active: (mode == Workload::Ribbon).then(|| Active::new(this)),
                             notifications: 0,
                             selections: 0,
@@ -165,7 +191,7 @@ impl Showcase {
                             start: Instant::now(),
                             renders: 0,
                             samples: Samples::default(),
-                            sampling: mode != Workload::RibbonScroll,
+                            sampling: mode != Workload::RibbonScroll && !mode.adaptive(),
                             min_width: f32::MAX,
                             max_width: 0.,
                             max_scroll: (0., 0.),
@@ -177,6 +203,7 @@ impl Showcase {
                             println!("cycle={cycle} phase={}", mode.name());
                         }
                         if !mode.idle()
+                            && !mode.adaptive()
                             && !matches!(mode, Workload::Ribbon | Workload::RibbonScroll)
                         {
                             cx.notify();
@@ -185,7 +212,11 @@ impl Showcase {
                     }) else {
                         return;
                     };
-                    if mode == Workload::RibbonScroll {
+                    if mode.adaptive() {
+                        if adaptive::run(&view, cx, mode, &mut baseline).await.is_err() {
+                            return;
+                        }
+                    } else if mode == Workload::RibbonScroll {
                         if scroll::run(&view, cx).await.is_err() {
                             return;
                         }
@@ -271,6 +302,27 @@ impl Showcase {
         }
         let t = ping_pong(elapsed);
         match probe.workload {
+            Workload::AdaptiveResize | Workload::AdaptiveRetention | Workload::RibbonSurfaces => {
+                if let Some(sweep) = &mut probe.sweep {
+                    probe.child_width = sweep.next(
+                        &self
+                            .foundation
+                            .as_ref()
+                            .unwrap()
+                            .ribbon()
+                            .read(cx)
+                            .inline_fit()
+                            .unwrap(),
+                    );
+                    if probe.child_width.is_some() {
+                        window.request_animation_frame();
+                    } else {
+                        probe.sweep = None;
+                        probe.sampling = false;
+                    }
+                }
+                return None;
+            }
             Workload::Idle | Workload::Foundation | Workload::Ribbon | Workload::RibbonScroll => {
                 return None;
             }
@@ -348,4 +400,11 @@ fn workload_arguments_round_trip_on_the_wire() {
     assert!(Workload::RibbonScroll.foundation());
     assert!(!Workload::RibbonScroll.resize());
     assert!(!Workload::Resize.foundation());
+    for mode in [
+        Workload::AdaptiveResize,
+        Workload::RibbonSurfaces,
+        Workload::AdaptiveRetention,
+    ] {
+        assert!(mode.foundation() && mode.adaptive() && !mode.resize());
+    }
 }

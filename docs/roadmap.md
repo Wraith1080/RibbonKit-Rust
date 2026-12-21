@@ -6,7 +6,7 @@
 
 **[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**[M3-H](m3.md#m3-h-verification) is ready for owner review.** In **Ctrl+5 → Adaptive**, keep **Width · Auto** and switch quickly between Home, Page layout and Insert. Minimize, open a tab, press Escape and reopen it during dismissal. Try the same sequence with **Reduce motion**. M3-I covers integration and the matched Intel comparison.
+**[M3-I](m3.md#m3-i-verification) covers integration and the [matched Intel comparison](performance.md#m3-i-integration).** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. M4 begins after owner review.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -61,6 +61,8 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls only the residual extent after the live groups panel has tried its [reduction order](m3.md#pure-fit-contract). [M3-F](m3.md#m3-f-implementation) hosts the group's full commands once and restores focus on dismissal or expansion. [M3-G](m3.md#m3-g-implementation) reuses the same scroller, groups and session inside the temporary body. The simplified and QAT overflow menus stay in M5 and M6.
 
 [M3-H](m3.md#m3-h-implementation) uses WPF's subtle timings for the sliding selection marker (180 ms), incoming commands (130 ms) and temporary body (180 ms). All share the scrolling frame scheduler. Dismissal retires accessible actions immediately and reopening reverses the slide from its displayed position.
+
+WPF also slides and fades the docked body when persistently minimizing or restoring. Rust changes the dock immediately. M3's **Reduce motion** disables the animations entirely. WPF's selectable animation intensity levels and a live Windows preference bridge remain open.
 
 ### Longer-term research
 

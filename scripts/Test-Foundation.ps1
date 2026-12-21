@@ -4,6 +4,7 @@
 param(
     [ValidateSet('debug','release')][string]$Profile = 'debug',
     [string]$ExpectedAdapter,
+    [switch]$Foreground,
     [switch]$Native,
     [switch]$Flyouts,
     [switch]$Minimized,
@@ -46,6 +47,7 @@ public static class RibbonKitTestWindow {
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hwnd, ref Point p);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 }
 '@
 }
@@ -853,6 +855,15 @@ try {
         $app.MainWindowHandle -ne 0
     }
     $hwnd = $app.MainWindowHandle
+    if ($Foreground) {
+        # One request for this process's window only. Windows may deny it.
+        # The assertions below still check the actual foreground HWND.
+        if ([RibbonKitTestWindow]::GetForegroundWindow() -ne $hwnd) {
+            [void][RibbonKitTestWindow]::SetForegroundWindow($hwnd)
+            Start-Sleep -Milliseconds 250
+        }
+        Write-Output "Showcase initially foreground: $([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd)"
+    }
     if ($Accessibility) {
         # Enter the running showcase through the keyboard before
         # making our first UIA call. No activation via an automation pattern.

@@ -88,6 +88,12 @@ impl Ribbon {
         }
     }
 
+    /// Whether a glide, transition, scheduled motion frame or button repeat
+    /// is outstanding. Reading this does not advance the clock.
+    pub fn has_pending_motion(&self) -> bool {
+        self.motion.pending.get() || self.gliding() || self.repeating()
+    }
+
     fn gliding(&self) -> bool {
         self.transitions.active()
             || self.strip.0.borrow().glide.is_some()

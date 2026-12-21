@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("debug","release")][string[]]$Profile = @("debug","release"),
-    [ValidateSet("idle","foundation","motion","scroll","resize","ribbon","ribbon-scroll","ribbon-resize","ribbon-retention")][string[]]$Workload = @("idle","motion","scroll","resize"),
+    [ValidateSet("idle","foundation","motion","scroll","resize","ribbon","ribbon-scroll","ribbon-resize","ribbon-retention","adaptive-resize","ribbon-surfaces","adaptive-retention")][string[]]$Workload = @("idle","motion","scroll","resize"),
     [ValidateNotNullOrEmpty()][string]$ExpectedAdapter,
     [ValidateRange(1,20)][int]$Repeat = 1,
     [string]$PresentMon,
@@ -96,13 +96,14 @@ foreach ($build in $Profile) {
             $seconds = $watch.Elapsed.TotalSeconds
             $cpuPct = ($app.TotalProcessorTime - $cpu).TotalSeconds / $seconds / [Environment]::ProcessorCount * 100
             $lines.Add("sample_s=$([Math]::Round($seconds,3)) cpu_pct=$([Math]::Round($cpuPct,3)) $(Get-ShowcaseMemory $app)")
-            if ($mode -in "resize","ribbon-resize","ribbon-retention") {
-                $cycles = if ($mode -eq 'ribbon-retention') { 5 } else { 1 }
+            if ($mode -in "resize","ribbon-resize","ribbon-retention","adaptive-retention") {
+                $cycles = if ($mode -in 'ribbon-retention','adaptive-retention') { 5 } else { 1 }
+                $marker = if ($mode -eq 'adaptive-retention') { 'adaptive_recovery_start=true' } else { 'resize_recovery_start=true' }
                 for ($cycle = 1; $cycle -le $cycles; $cycle++) {
                     do {
                         $line = Read-ShowcaseLine $app
                         $lines.Add($line)
-                    } until ($line -eq "resize_recovery_start=true")
+                    } until ($line -eq $marker)
                     Start-Sleep -Seconds 5
                     $app.Refresh()
                     if ($app.HasExited) { throw "Window closed early during resize recovery" }
@@ -129,6 +130,28 @@ foreach ($build in $Profile) {
             }
             if ($mode -eq 'scroll' -and !($log -match 'max_scroll_px=4[6-8]\d\.\d,8[6-8]\d\.\d')) {
                 throw "Scroll did not traverse both axes in $stem.log"
+            }
+            if ($mode -in 'adaptive-resize','ribbon-surfaces','adaptive-retention') {
+                $runs = if ($mode -eq 'adaptive-retention') { 5 } else { 1 }
+                $patterns = @('^intervals=[1-9]', '^ribbon_renders=[1-9]')
+                if ($mode -ne 'ribbon-surfaces') {
+                    $patterns += '^sweep_widths=[1-9]\d* visits=[1-9]\d* choices=([2-9]|[1-9]\d+) reversals=[1-9]\d* first_collapse_px=\S+ overflow=[1-9]\d* identical=true$'
+                    $patterns += '^sweep_arrangements=[1-9]\d* projections=0 intrinsic_requests=0 intrinsic_misses=0$'
+                }
+                if ($mode -ne 'adaptive-resize') {
+                    $patterns += '^settled=restored idle_ms=300 renders=0 motion_requests=0 '
+                }
+                if ($mode -eq 'adaptive-retention') {
+                    $patterns += '^surface_cycles=1 clicks=4 executions=3 selections=2 reversals=1 minimized=false '
+                    $patterns += '^adaptive_restored=true entries=\d+ handles=\d+ overlays=0 pending=false '
+                    $patterns += '^settled=flyout idle_ms=300 renders=0 motion_requests=0 '
+                    $patterns += '^settled=minimized idle_ms=300 renders=0 motion_requests=0 '
+                } elseif ($mode -eq 'ribbon-surfaces') {
+                    $patterns += '^surface_cycles=3 clicks=12 executions=9 selections=6 reversals=3 minimized=false '
+                }
+                foreach ($pattern in $patterns) {
+                    if (@($log -match $pattern).Count -ne $runs) { throw "Incomplete $mode sample ($pattern) in $stem.log" }
+                }
             }
             if ($mode -eq 'ribbon-scroll') {
                 foreach ($pattern in '^scroll_mode=animated cycles=4 motion_requests=[1-9]', '^scroll_mode=instant cycles=2 motion_requests=0 ',

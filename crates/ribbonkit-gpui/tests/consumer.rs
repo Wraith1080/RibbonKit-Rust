@@ -487,6 +487,11 @@ fn temporary_motion_keeps_live_actions_and_retires_them_before_the_exit_frame() 
     let moving = frame(cx, 45).body.bounds;
     assert!(moving.top() > raised.top());
     cx.update(|w, a| {
+        assert!(ribbon.read(a).has_pending_motion());
+        assert_eq!(
+            ribbon.read(a).focused_target(w),
+            Some(Target::Placement("bold.primary".into()))
+        );
         assert!(Ribbon::activate_placement(
             &ribbon,
             "bold.primary".into(),
@@ -523,6 +528,7 @@ fn temporary_motion_keeps_live_actions_and_retires_them_before_the_exit_frame() 
     assert!(raised.top() < reopening.top() && reopening.top() < moving.top());
     let settled = frame(cx, 180);
     assert_eq!(settled.strip.bounds, dock);
+    cx.update(|_, a| assert!(!ribbon.read(a).has_pending_motion()));
     assert_eq!(settled.body.bounds.top() - raised.top(), gpui::px(12.));
     cx.update(|w, a| {
         assert!(

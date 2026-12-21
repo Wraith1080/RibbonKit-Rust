@@ -238,6 +238,8 @@ impl Showcase {
             f.toggle(Setting::Adaptive, window, cx);
             f.toggle(Setting::InlineOnly, window, cx);
             f.toggle(Setting::Narrow, window, cx);
+        } else if self.workload.is_some_and(crate::Workload::adaptive) {
+            self.foundation_mut().toggle(Setting::Adaptive, window, cx);
         }
     }
 }

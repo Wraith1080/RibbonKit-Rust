@@ -362,6 +362,14 @@ struct Viewport {
     count: bool,
 }
 
+// A fitted root and an ordinary GPUI child can reach the same pixel by
+// different floating-point additions. Only a change in painted bounds
+// invalidates the marker and incoming content endpoints.
+fn strip_edges(bounds: Bounds<Pixels>, scale: f32) -> [f32; 4] {
+    [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
+        .map(|edge| (f32::from(edge) * scale).round())
+}
+
 impl Element for Viewport {
     type RequestLayoutState = ();
     type PrepaintState = (ContentMask<Pixels>, Vec<AnyElement>);
@@ -392,7 +400,11 @@ impl Element for Viewport {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        if self.moving && self.strip && self.scroll.0.borrow().bounds != bounds {
+        if self.moving
+            && self.strip
+            && strip_edges(self.scroll.0.borrow().bounds, window.scale_factor())
+                != strip_edges(bounds, window.scale_factor())
+        {
             let _ = self.owner.update(cx, |r, _| r.transitions.reflow());
         }
         let (incoming, popup) = if self.moving
@@ -537,6 +549,20 @@ mod tests {
     use gpui::{ScrollDelta, ScrollEvent, TestAppContext, size};
     use ribbonkit_core::{Command, CommandKind, Group, Placement, RibbonDraft, RibbonSession, Tab};
     use std::cell::Cell;
+
+    #[test]
+    fn fractional_dpi_reflow_compares_painted_edges() {
+        let edges = |x, width| {
+            strip_edges(
+                Bounds::new(point(px(x), px(142.4)), size(px(width), px(32.))),
+                1.25,
+            )
+        };
+        let original = edges(404.80002, 344.8);
+        assert_eq!(original, edges(404.8, 344.8));
+        assert_ne!(original, edges(404.0, 344.8));
+        assert_ne!(original, edges(404.8, 345.6));
+    }
 
     #[test]
     fn narrow_hosts_scroll_and_hit_only_visible_content_in_both_directions() {

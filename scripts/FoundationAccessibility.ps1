@@ -143,6 +143,9 @@ try {
     if ([RibbonKitTestWindow]::GetForegroundWindow() -eq $hwnd) {
         Assert-Event Focus tab/tab.view
         if (!(Find-FoundationNode tab.view).Current.HasKeyboardFocus) { throw 'Focus did not follow View' }
+        Write-Output 'Foreground View focus event and property verified'
+    } else {
+        Write-Output 'Background window, View focus check skipped'
     }
     Invoke-FoundationControl view.launcher
     $extraClicks++

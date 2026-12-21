@@ -42,7 +42,30 @@ impl Foundation {
             .when(self.demo.rtl, |r| r.flex_row_reverse())
     }
 
-    fn frame(&self, constrained: bool, cx: &gpui::App) -> Div {
+    pub(crate) fn probe_resources(
+        &mut self,
+        alternate: bool,
+        w: &mut gpui::Window,
+        a: &mut gpui::App,
+    ) {
+        self.ribbon.update(a, |r, cx| {
+            self.demo.set_language(
+                if alternate {
+                    Language::Indonesian
+                } else {
+                    Language::English
+                },
+                r,
+                w,
+                cx,
+            );
+            if self.demo.selected_for(Setting::Touch, r.session()) != alternate {
+                self.demo.toggle(Setting::Touch, r, w, cx);
+            }
+        });
+    }
+
+    fn frame(&self, constrained: bool, probe_width: Option<f32>, cx: &gpui::App) -> Div {
         let c = self.demo.theme.colors();
         let m = self.demo.theme.metrics();
         let frame = div()
@@ -69,9 +92,10 @@ impl Foundation {
         frame
             // Leave room for side panels so the resize sweep crosses the body extent.
             .when(constrained, |f| f.mx(px(108.)))
-            .when_some(self.demo.width.limit(self.ribbon.read(cx)), |f, width| {
-                f.w(px(width)).max_w_full().self_center()
-            })
+            .when_some(
+                probe_width.or_else(|| self.demo.width.limit(self.ribbon.read(cx))),
+                |f, width| f.w(px(width)).max_w_full().self_center(),
+            )
             .when(self.demo.narrow, |f| f.w(px(224.)).self_center())
             .child(self.ribbon.clone())
     }
@@ -244,10 +268,11 @@ impl Showcase {
                             .child(self.option(Direction, p, cx)),
                     ),
             )
-            .child(
-                self.foundation()
-                    .frame(self.workload.is_some_and(|w| w.constrained()), cx),
-            )
+            .child(self.foundation().frame(
+                self.workload.is_some_and(|w| w.constrained()),
+                self.probe.as_ref().and_then(|p| p.child_width),
+                cx,
+            ))
             .child(
                 div()
                     .id("result")
