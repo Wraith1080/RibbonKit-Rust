@@ -13,6 +13,8 @@ use std::collections::HashMap;
 pub(crate) struct Groups {
     pub open: Option<Flyout>,
     pub remembered: HashMap<GroupId, PlacementId>,
+    #[cfg(feature = "popup-proof")]
+    pub proof_target: Option<PlacementId>,
     epoch: u64,
 }
 
@@ -23,10 +25,32 @@ pub(crate) struct Flyout {
     pub scroll: Scroll,
     pub bounds: Bounds<Pixels>,
     pub anchor: Bounds<Pixels>,
+    #[cfg(feature = "popup-proof")]
+    pub proof: Option<crate::popup_proof::Proof>,
     _keys: Subscription,
 }
 
 impl Flyout {
+    pub fn owns_point(&self, p: gpui::Point<Pixels>) -> bool {
+        #[cfg(feature = "popup-proof")]
+        if self
+            .proof
+            .as_ref()
+            .is_some_and(|proof| proof.hit(p).is_some())
+        {
+            return true;
+        }
+        self.bounds.contains(&p)
+    }
+
+    pub fn owns_extra_focus(&self, _w: &Window) -> bool {
+        #[cfg(feature = "popup-proof")]
+        if let Some(proof) = &self.proof {
+            return proof.focused(_w);
+        }
+        false
+    }
+
     fn targets(&self) -> impl DoubleEndedIterator<Item = Target> + '_ {
         self.content
             .items
@@ -153,6 +177,21 @@ impl Ribbon {
                 let Some(f) = r.groups.open.as_ref().filter(|f| f.epoch == epoch) else {
                     return;
                 };
+                #[cfg(feature = "popup-proof")]
+                if f.owns_extra_focus(w) {
+                    if key.key == "tab" {
+                        r.leave_proof(w, cx);
+                        if !m.shift {
+                            r.cycle_group(false, w, cx);
+                        }
+                    } else if !m.shift {
+                        r.proof_escape(w, cx);
+                    } else {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if !r
                     .focused_target(w)
                     .is_some_and(|t| f.contains(&t) || t == Target::Group(f.id.clone()))
@@ -172,6 +211,13 @@ impl Ribbon {
         self.groups.open = Some(Flyout {
             id: id.clone(),
             epoch,
+            #[cfg(feature = "popup-proof")]
+            proof: self
+                .groups
+                .proof_target
+                .as_ref()
+                .filter(|id| content.items.iter().any(|b| &b.id == *id))
+                .map(|id| crate::popup_proof::Proof::new(id.clone(), cx)),
             content,
             scroll: Scroll::default(),
             bounds: Bounds::default(),
@@ -201,7 +247,7 @@ impl Ribbon {
             return false;
         };
         f.scroll.interrupt();
-        let mut owned = false;
+        let mut owned = f.owns_extra_focus(window);
         for target in f.targets() {
             if let Some(h) = self.handles.remove(&target)
                 && h.is_focused(window)

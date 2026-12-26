@@ -7,7 +7,15 @@ const WIDTH: u32 = 800;
 const HEIGHT: u32 = 560;
 const WIDE_EDITOR: u32 = 900;
 
-pub fn run(foundation: bool) {
+pub enum Set {
+    Default,
+    Foundation,
+    Popup,
+}
+
+pub fn run(set: Set) {
+    let foundation = matches!(set, Set::Foundation);
+    let popup = matches!(set, Set::Popup);
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
     let app = gpui::Application::new_inaccessible(gpui_platform::current_platform(false));
@@ -39,6 +47,9 @@ pub fn run(foundation: bool) {
                 move |window, cx| {
                     cx.new(|cx| {
                         let mut demo = Showcase::new(window, cx, Instant::now(), true, None);
+                        if popup {
+                            demo.proof = Some(crate::popup_proof::ProofScene::new(window, cx));
+                        }
                         demo.preview = Some(size(px(scene_width as f32), px(scene_height as f32)));
                         demo
                     })
@@ -88,11 +99,70 @@ pub fn run(foundation: bool) {
                 }
                 let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if foundation {
                     "../../artifacts/foundation"
+                } else if popup {
+                    "../../artifacts/popup"
                 } else {
                     "../../artifacts/dpi"
                 });
                 std::fs::create_dir_all(&out).expect("create capture directory");
                 for percent in [100, 125, 150, 200] {
+                    if popup {
+                        let ribbon = handle
+                            .update(cx, |this, w, cx| {
+                                w.set_scale_factor(percent as f32 / 100.);
+                                cx.notify();
+                                this.proof.as_ref().unwrap().ribbons[0].clone()
+                            })
+                            .unwrap();
+                        cx.update_window(handle.into(), |_, w, cx| {
+                            w.draw(cx).clear(cx);
+                            ribbon.update(cx, |r, cx| {
+                                assert!(r.open_temporary_body("home".into(), w, cx))
+                            });
+                            w.draw(cx).clear(cx);
+                            ribbon
+                                .update(cx, |r, cx| assert!(r.open_group(&"tools".into(), w, cx)));
+                            for key in ["f4", "enter"] {
+                                w.draw(cx).clear(cx);
+                                let keystroke = gpui::Keystroke::parse(key).unwrap();
+                                w.dispatch_keystroke(keystroke.clone(), cx);
+                                w.dispatch_event(
+                                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                                    cx,
+                                );
+                            }
+                            w.draw(cx).clear(cx);
+                            assert_eq!(ribbon.read(cx).popup_proof_focus(w), Some("run"));
+                            let image = w.render_to_image().unwrap();
+                            image::imageops::crop_imm(
+                                &image,
+                                0,
+                                0,
+                                WIDTH * percent / 100,
+                                HEIGHT * percent / 100,
+                            )
+                            .to_image()
+                            .save(out.join(format!("stack-{percent}.png")))
+                            .unwrap();
+                            ribbon.update(cx, |r, cx| assert!(r.close_temporary_body(w, cx)));
+                            if percent == 125 {
+                                w.draw(cx).clear(cx);
+                                ribbon.update(cx, |r, cx| {
+                                    assert!(r.open_temporary_body("home".into(), w, cx))
+                                });
+                                w.draw(cx).clear(cx);
+                                ribbon.update(cx, |r, cx| {
+                                    assert!(r.open_group(&"tools".into(), w, cx))
+                                });
+                                check_split_layers(w, cx, &out);
+                                assert_eq!(ribbon.read(cx).popup_proof_focus(w), Some("run"));
+                                ribbon.update(cx, |r, cx| assert!(r.close_temporary_body(w, cx)));
+                            }
+                        })
+                        .expect("capture four overlapping surfaces");
+                        println!("stack {percent}%");
+                        continue;
+                    }
                     let scenes: &[(Page, &str)] = if foundation {
                         &[
                             (Page::Foundation, "light-compact-ltr"),
@@ -342,6 +412,58 @@ pub fn run(foundation: bool) {
             })
             .detach();
         });
+}
+
+// Fixed coordinates in the diagnostic's 800 x 560 logical scene. Exercise
+// real pointer states, including a checked primary beside a hovered arrow.
+fn check_split_layers(w: &mut gpui::Window, cx: &mut App, out: &Path) {
+    use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let modifiers = Default::default();
+    let button = MouseButton::Left;
+    w.draw(cx).clear(cx);
+    for (part, x, y) in [
+        ("primary", 89., 340.),
+        ("arrow", 142., 340.),
+        ("more", 226., 352.),
+        ("command", 395., 356.),
+    ] {
+        let position = point(px(x), px(y));
+        let hover = MouseMoveEvent {
+            position,
+            modifiers,
+            pressed_button: None,
+        };
+        let down = MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count: 1,
+            first_mouse: false,
+        };
+        for (state, event) in [
+            ("hover", hover.to_platform_input()),
+            ("pressed", down.to_platform_input()),
+        ] {
+            w.dispatch_event(event, cx);
+            w.draw(cx).clear(cx);
+            let image = w.render_to_image().unwrap();
+            image::imageops::crop_imm(&image, 40, 380, 580, 165)
+                .to_image()
+                .save(out.join(format!("{part}-{state}-125.png")))
+                .unwrap();
+        }
+        w.dispatch_event(
+            MouseUpEvent {
+                position,
+                modifiers,
+                button,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+    }
 }
 
 fn check_motion(

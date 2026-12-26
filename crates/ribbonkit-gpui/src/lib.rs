@@ -9,6 +9,8 @@ mod input;
 #[cfg(test)]
 mod interaction_tests;
 mod minimized;
+#[cfg(feature = "popup-proof")]
+mod popup_proof;
 mod presentation;
 mod resources;
 mod ribbon;

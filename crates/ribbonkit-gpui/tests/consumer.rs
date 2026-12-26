@@ -587,6 +587,24 @@ fn nested_toggles_keep_both_surfaces_and_the_event_only_launcher_closes_both() {
     check(cx, false, false);
     cx.simulate_keystrokes("down up");
     check(cx, true, true);
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            let id = r.open_group_id().unwrap().clone();
+            assert!(r.close_group(w, cx));
+            assert!(r.is_temporary_body_open());
+            assert!(r.open_group(&id, w, cx));
+            r.set_suspended(true, w, cx);
+            assert!(r.open_group_id().is_none());
+            assert!(!r.is_temporary_body_open());
+            assert!(!r.open_group(&id, w, cx));
+            r.set_suspended(false, w, cx);
+            assert!(r.is_minimized());
+            assert!(r.focus_entry(w, cx));
+        });
+    });
+    check(cx, false, false);
+    cx.simulate_keystrokes("down up");
+    check(cx, true, true);
     edge(cx, "enter", true);
     edge(cx, "enter", false);
     check(cx, false, false);

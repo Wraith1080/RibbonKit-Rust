@@ -6,7 +6,9 @@
 
 **[M2-G](m2.md#m2-g-measurements-and-review) is committed at `9c9bfe2`.** The [Intel measurements](performance.md#m2-g-measurements) establish 17.74 ms P95 for active ribbon callbacks and 10.26 ms for ribbon resize. Settled idle samples showed zero root renders and all five recovery cycles retained the same cache and handle counts. Track individual long intervals separately from these medians.
 
-**[M3-I](m3.md#m3-i-verification) covers integration and the [matched Intel comparison](performance.md#m3-i-integration).** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. M4 begins after owner review.
+**[M3-I](m3.md#m3-i-verification) is committed at `be41655`.** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. The [matched Intel comparison](performance.md#m3-i-integration) is the M4 reference.
+
+**[M4-A](m4.md#m4-a-results) is ready for review.** The opt-in `--popup-proof` showcase exercises four overlapping surfaces and separate primary and arrow actions. The [M3-I executable](m4.md#before-the-first-build) is preserved. [M4-B](m4.md#m4-b) introduces the menu model after review. The plan covers single-line editing, Unicode selection and clipboard operations. IME is outside scope.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 
@@ -41,7 +43,7 @@ Useful reference paths include README.md, docs/02-FEATURES.md, docs/06-MERGE-AND
 | [M1](m1.md) | Ribbon core and Office 2024 | Identity, session behavior, theme roles, logical metrics and an integrated GPU showcase check |
 | [M2](m2.md) | Reusable classic GPUI ribbon, tabs, groups, buttons, toggles and launchers | Fixed Small, Medium and Large presentations, Office 2024, host delivery, keyboard, UIA, RTL, DPI and active Intel costs |
 | [M3](m3.md) | Adaptive classic layout, collapsed groups, scrolling and minimization | Reduce groups before scrolling, preserve focus and automation identity in flyouts, verify both scrollers and tab motion on Intel |
-| M4 | Split buttons, dropdowns, galleries and inputs | Popup boundaries, dismissal, editing and IME |
+| [M4](m4.md) | Split buttons, menus, checkboxes, radio groups, galleries, text boxes and combo boxes | Nested dismissal, command identity, selection, editing, accessible actions and bounded rendering |
 | M5 | Simplified mode | Priority, overflow, toggles and temporary expansion |
 | M6 | Quick Access Toolbar and contextual tabs | Stable ordering, overflow and icon tint |
 | M7 | Backstage and navigation | Focus return, More behavior, actions and pages |
@@ -63,6 +65,12 @@ WPF's `PART_TabScroll` scrolls natural headers. `PART_ContentScroll` scrolls onl
 [M3-H](m3.md#m3-h-implementation) uses WPF's subtle timings for the sliding selection marker (180 ms), incoming commands (130 ms) and temporary body (180 ms). All share the scrolling frame scheduler. Dismissal retires accessible actions immediately and reopening reverses the slide from its displayed position.
 
 WPF also slides and fades the docked body when persistently minimizing or restoring. Rust changes the dock immediately. M3's **Reduce motion** disables the animations entirely. WPF's selectable animation intensity levels and a live Windows preference bridge remain open.
+
+### M4 reference decisions
+
+WPF's split primary can toggle while the arrow opens a menu. A toggle in a collapsed group keeps the group and temporary body open. A menu command closes its owning chain. [M4 distinguishes these outcomes](m4.md#dismissal-and-focus) and keeps one session for every presentation. A gallery has separate strip and popup viewports. WPF supports an authored popup width and rewrapping. No interactive resize grip was found in the classic templates.
+
+Prove Windows split actions, editor input and gallery selection with the [locked GPUI and AccessKit versions](m4.md#platform-checks). Keep the M3 client boundary, opaque fallback, immediate persistent minimize and motion opt-out. Simplified overflow, QAT copies, additional themes and the broad platform audit retain their later milestones.
 
 ### Longer-term research
 

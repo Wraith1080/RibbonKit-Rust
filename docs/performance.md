@@ -777,6 +777,10 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 .\scripts\Measure-Showcase.ps1 @params -Workload adaptive-retention -RunName m3i-adaptive-retention-01
 ```
 
+## M4-A popup diagnostic
+
+On 27 December 2026 the [focused Windows test](m4.md#m4-a-results) sampled both mounts at 125% on Intel(R) Graphics 32.0.101.8804. While the four cards were open with reduced motion, the render counts stayed constant across the scripted 1.6-second pause. The last unchanged state before Escape had 19 renders per mount in debug and 18 in release. The next observed change was the return to More options, 1,953 ms and 2,055 ms later respectively. Both mounts reported zero animation requests throughout. These are sampled ribbon counters. They do not measure GPU presentations or compare ordinary workloads with M3-I.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

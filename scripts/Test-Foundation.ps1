@@ -9,7 +9,8 @@ param(
     [switch]$Flyouts,
     [switch]$Minimized,
     [switch]$Motion,
-    [switch]$Accessibility
+    [switch]$Accessibility,
+    [switch]$PopupProof
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +56,9 @@ public static class RibbonKitTestWindow {
 function Find-FoundationNode([string]$Id) {
     $property = [Windows.Automation.AutomationElement]::AutomationIdProperty
     $value = "foundation.$Id"
-    if ($Id -in 'Foundations','Scrolling') {
+    if ($Id -like 'rk/*' -or $Id -like 'proof.*') {
+        $value = $Id
+    } elseif ($Id -in 'Foundations','Scrolling') {
         $property = [Windows.Automation.AutomationElement]::NameProperty
         $value = $Id
     } elseif ($Id -like 'panel.*') {
@@ -87,7 +90,8 @@ function Wait-FoundationState([string]$Description, [scriptblock]$Condition) {
             $detail = $_.Exception.Message
         }
     } while ($timer.Elapsed.TotalSeconds -lt 5)
-    $observed = try { (Find-FoundationNode result).Current.Name } catch { $_.Exception.Message }
+    $resultId = if ($PopupProof) { 'proof.result' } else { 'result' }
+    $observed = try { (Find-FoundationNode $resultId).Current.Name } catch { $_.Exception.Message }
     throw "Timed out waiting for $Description. $detail Last showcase result was $observed"
 }
 
@@ -843,6 +847,10 @@ $exe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\$Profile\ribbonkit-s
 Write-Output "$Profile SHA-256 $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 $info = [Diagnostics.ProcessStartInfo]::new($exe)
 if ($Native) { $info.Arguments = '--native' }
+if ($PopupProof) {
+    $info.Arguments = '--popup-proof'
+    $info.EnvironmentVariables['RIBBONKIT_TRACE_IDLE'] = '1'
+}
 $info.UseShellExecute = $false
 $info.RedirectStandardOutput = $true
 $info.CreateNoWindow = $true
@@ -874,11 +882,13 @@ try {
     }
     Wait-FoundationState 'showcase automation provider' {
         $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
-        if ($Accessibility) { $null -ne (Find-FoundationNode root) }
+        if ($PopupProof) { $null -ne (Find-FoundationNode proof.outside) }
+        elseif ($Accessibility) { $null -ne (Find-FoundationNode root) }
         else { $null -ne (Find-FoundationNode Foundations) }
     }
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
-    if ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    if ($PopupProof) { & (Join-Path $PSScriptRoot 'PopupProof.ps1') }
+    elseif ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
     elseif ($Motion) { Assert-FoundationMotion }
     elseif ($Minimized) {
         Invoke-FoundationControl Foundations
@@ -897,6 +907,25 @@ try {
     if (!$app.WaitForExit(5000) -or $app.ExitCode -ne 0) { throw 'Showcase failed to close normally' }
     $lines = $output.Result -split '\r?\n'
     $lines
+    if ($PopupProof) {
+        $trace = @($lines | Where-Object { $_ -like 'proof_ms=*' })
+        $focus = ($trace | ForEach-Object { ($_ -split ' ')[1].Substring(6) }) -join ' '
+        if ($focus -notmatch 'run( run)* more( more)* arrow( arrow)* group( group)* tab') {
+            throw "GPUI focus did not return through the openers. Observed $focus"
+        }
+        if ($trace -match 'motion=(?!\[0, 0\])') { throw 'Unexpected animation request in reduced motion' }
+        $idle = $false
+        for ($i = 1; $i -lt $trace.Count; $i++) {
+            if ($trace[$i-1] -match '^proof_ms=(\d+) focus=run ') {
+                $start = [int]$Matches[1]
+                if ($trace[$i] -match '^proof_ms=(\d+) focus=more ' -and [int]$Matches[1] - $start -ge 1200) {
+                    $idle = $true
+                }
+            }
+        }
+        if (!$idle) { throw 'No settled four-card interval observed' }
+        Write-Output 'GPUI focus chain, settled renders and motion checks passed'
+    }
     if ($ExpectedAdapter -and ($lines -notcontains "gpu_device=$ExpectedAdapter" -or
         $lines -notcontains 'gpu_software=false')) { throw "Expected hardware adapter $ExpectedAdapter" }
 } finally {

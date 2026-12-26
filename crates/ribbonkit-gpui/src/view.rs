@@ -37,7 +37,7 @@ fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, R
 // Follow authored traversal order even when anchoring children to the right.
 // Only the outer viewport width is determined by the parent during layout.
 impl Ribbon {
-    fn place(&self, rect: Rect, parent: Rect) -> Div {
+    pub(super) fn place(&self, rect: Rect, parent: Rect) -> Div {
         let start = px(rect.start - parent.start);
         let element = div()
             .absolute()
@@ -74,7 +74,13 @@ impl Ribbon {
             .child(node.display.clone())
     }
 
-    fn leaf(&self, target: &Target, bounds: Rect, parent: Rect, cx: &Context<Self>) -> Control {
+    pub(super) fn leaf(
+        &self,
+        target: &Target,
+        bounds: Rect,
+        parent: Rect,
+        cx: &Context<Self>,
+    ) -> Control {
         let node = &self.view.nodes[target];
         let role = match target {
             Target::Tab(_) => Role::Tab,
@@ -156,7 +162,7 @@ impl Ribbon {
     }
 
     // An overlay follows the visible chrome, never changing layout or hit bounds.
-    fn outline(
+    pub(super) fn outline(
         &self,
         mut leaf: Control,
         key: &Target,
@@ -252,7 +258,13 @@ impl Ribbon {
         }
     }
 
-    fn chrome(&self, key: &Target, rect: Rect, target: Rect, radius: f32) -> Stateful<Div> {
+    pub(super) fn chrome(
+        &self,
+        key: &Target,
+        rect: Rect,
+        target: Rect,
+        radius: f32,
+    ) -> Stateful<Div> {
         let colors = self.options.theme.colors();
         let state = self.button_state(key);
         let fill = colors.button_layers(state).fill();
@@ -273,6 +285,10 @@ impl Ribbon {
     }
 
     fn command(&self, item: &ButtonBox, parent: Rect, cx: &Context<Self>) -> Control {
+        #[cfg(feature = "popup-proof")]
+        if let Some(split) = self.proof_split(item, parent, cx) {
+            return split;
+        }
         let key = Target::Placement(item.id.clone());
         let node = &self.view.nodes[&key];
         let m = self.options.theme.metrics();
@@ -427,6 +443,24 @@ impl Ribbon {
         Control::new(button, enabled).clipped(&self.body)
     }
 
+    pub(super) fn flyout_surface(&self) -> Div {
+        let m = self.options.theme.metrics().flyout;
+        let shadow = m.shadow;
+        div()
+            .relative()
+            .size_full()
+            .occlude()
+            .bg(ink(self.options.theme.classic_colors().flyout))
+            .rounded(px(m.radius))
+            .shadow(vec![BoxShadow {
+                color: gpui::black().opacity(shadow.opacity),
+                offset: gpui::point(px(0.), px(shadow.offset_y)),
+                blur_radius: px(shadow.blur_radius / 3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+    }
+
     pub(super) fn flyout_panel(&self, focused: Option<&Target>, cx: &Context<Self>) -> Control {
         let f = self.groups.open.as_ref().unwrap();
         let group = &f.content;
@@ -435,7 +469,6 @@ impl Ribbon {
         let public = self.options.ids.node("flyout", f.id.as_str());
         let colors = self.options.theme.classic_colors();
         let m = self.options.theme.metrics().flyout;
-        let shadow = m.shadow;
         let epoch = f.epoch;
         let anchor = f.anchor;
         let reveal = focused_rect(group, focused);
@@ -447,23 +480,12 @@ impl Ribbon {
             self,
             cx,
         );
-        let panel = div()
+        let panel = self
+            .flyout_surface()
             .id(format!("{public}/{epoch}"))
             .accessibility_id(public)
             .role(Role::Group)
             .aria_label(name.clone())
-            .relative()
-            .size_full()
-            .occlude()
-            .bg(ink(colors.flyout))
-            .rounded(px(m.radius))
-            .shadow(vec![BoxShadow {
-                color: gpui::black().opacity(shadow.opacity),
-                offset: gpui::point(px(0.), px(shadow.offset_y)),
-                blur_radius: px(shadow.blur_radius / 3.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
             .child(
                 div()
                     .absolute()
@@ -483,7 +505,10 @@ impl Ribbon {
             )
             .on_mouse_down_out(cx.listener(move |r, event: &gpui::MouseDownEvent, w, cx| {
                 if !anchor.contains(&event.position)
-                    && r.groups.open.as_ref().is_some_and(|f| f.epoch == epoch)
+                    && r.groups
+                        .open
+                        .as_ref()
+                        .is_some_and(|f| f.epoch == epoch && !f.owns_point(event.position))
                 {
                     // Parent chrome can consume this press without taking focus.
                     // Keep focus inside a temporary body until its own outside
@@ -632,7 +657,7 @@ impl Ribbon {
                         .groups
                         .open
                         .as_ref()
-                        .is_some_and(|f| f.bounds.contains(&event.position))
+                        .is_some_and(|f| f.owns_point(event.position))
                 {
                     r.dismiss_temporary(false, w, cx);
                 }
@@ -700,6 +725,11 @@ impl Render for Ribbon {
         let focused = self.focused_target(window);
         if self.is_temporary_body_open()
             && focused.is_none()
+            && !self
+                .groups
+                .open
+                .as_ref()
+                .is_some_and(|f| f.owns_extra_focus(window))
             && !self
                 .minimize
                 .toggle

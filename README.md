@@ -77,6 +77,7 @@ cargo run --offline --locked --release -p showcase
 | Ctrl+D | Switch between the showcase light and dark palettes. |
 | Tab / Shift+Tab / Enter / Space | Traverse and activate controls. Focus cycles inside the open backdrop list. |
 | `cargo run --locked -p showcase -- --native` | Compare system chrome with the default custom Windows caption. |
+| `cargo run --offline --locked -p showcase -- --popup-proof` | [M4-A diagnostic](docs/m4.md#m4-a-results). Open Home → Layout on either ribbon. Use the arrow beside Show guides on the left or Apply layout on the right, then More options. Escape returns one level. |
 
 ## Try the ribbon
 
@@ -185,6 +186,7 @@ Keep the window visible and untouched throughout each run. Each `long_interval` 
 - [M1 plan for ribbon core and Office 2024](docs/m1.md)
 - [M2 controls plan and fixed layout verification](docs/m2.md)
 - [M3 plan for adaptive classic ribbons](docs/m3.md)
+- [M4 plan for menus, split buttons, galleries and inputs](docs/m4.md)
 - [Laptop results and profiling instructions](docs/performance.md)
 - [Feature parity and roadmap](docs/roadmap.md)
 - [Dependencies, licensing and generated files](docs/development.md)

@@ -7,6 +7,7 @@ mod editor;
 mod foundation;
 mod motion;
 mod palette;
+mod popup_proof;
 mod probe;
 mod views;
 mod window;
@@ -88,6 +89,7 @@ struct Showcase {
     backdrop: WindowBackgroundAppearance,
     motion: Motion,
     foundation: Option<foundation::Foundation>,
+    proof: Option<popup_proof::ProofScene>,
     scroll: ScrollHandle,
     last_input: String,
     adapter: String,
@@ -154,6 +156,7 @@ impl Showcase {
             backdrop: WindowBackgroundAppearance::Opaque,
             motion: Motion::default(),
             foundation: None,
+            proof: None,
             scroll: ScrollHandle::new(),
             last_input: "Waiting for wheel or touchpad input".into(),
             adapter,
@@ -325,6 +328,9 @@ fn logo(w: f32, color: gpui::Rgba) -> impl IntoElement {
 
 impl Render for Showcase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(proof) = &self.proof {
+            return proof.view(self, cx);
+        }
         let p = Palette::new(self.dark);
         let now = Instant::now();
         let progress = self
@@ -420,20 +426,26 @@ fn bind_keys(cx: &mut App) {
 fn main() {
     #[cfg(feature = "visual-tests")]
     match std::env::args().nth(1).as_deref() {
-        Some("--capture") => return capture::run(false),
-        Some("--capture-foundation") => return capture::run(true),
+        Some("--capture") => return capture::run(capture::Set::Default),
+        Some("--capture-foundation") => return capture::run(capture::Set::Foundation),
+        Some("--capture-popup") => return capture::run(capture::Set::Popup),
         _ => {}
     }
     let started = Instant::now();
     let mut custom_chrome = cfg!(target_os = "windows");
     let mut workload = None;
+    let mut proof = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
+            "--popup-proof" => {
+                proof = true;
+                custom_chrome = false;
+            }
             "--native" => custom_chrome = false,
             _ if arg.starts_with("--probe=") => workload = Some(Workload::parse(&arg[8..])),
             _ => {
                 panic!(
-                    "Use --native or --probe=<workload>. See README.md for the measurement workloads."
+                    "Use --native, --popup-proof or --probe=<workload>. See README.md for the measurement workloads."
                 )
             }
         }
@@ -455,7 +467,13 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
-                    cx.new(|cx| Showcase::new(window, cx, started, custom_chrome, workload))
+                    cx.new(|cx| {
+                        let mut demo = Showcase::new(window, cx, started, custom_chrome, workload);
+                        if proof {
+                            demo.proof = Some(popup_proof::ProofScene::new(window, cx));
+                        }
+                        demo
+                    })
                 },
             )
             .detach_and_log_err(cx);

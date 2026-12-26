@@ -202,6 +202,8 @@ impl Route {
     // generation too, since the source behind a stable ID can change.
     fn commit(&self, click: Click, window: &mut Window, cx: &mut App) -> bool {
         let press = click.press();
+        #[cfg(feature = "popup-proof")]
+        let mut branch = None;
         let delivery = self.ribbon.update(cx, |r, cx| {
             if !self.live(r) {
                 return None;
@@ -240,6 +242,10 @@ impl Route {
                     None
                 }
                 Target::Placement(id) => {
+                    #[cfg(feature = "popup-proof")]
+                    {
+                        branch = r.proof_path();
+                    }
                     let outcome = r.session.dispatch(Input::Activate(id.clone())).ok()?;
                     if outcome.changed && !released {
                         cx.notify();
@@ -254,6 +260,10 @@ impl Route {
             sink(activation, window, cx);
             if dismiss && (body.is_some() || self.surface.is_some()) {
                 let _ = self.ribbon.update(cx, |r, cx| {
+                    #[cfg(feature = "popup-proof")]
+                    if branch != r.proof_path() {
+                        return;
+                    }
                     if r.temporary_epoch() != body
                         || r.groups
                             .open
