@@ -170,6 +170,90 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn dropdown_public_routes_are_scoped_to_the_mount_and_opening() {
+    use ribbonkit_core::{Menu, MenuRow};
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    draft.tabs[0].groups[0].items.push(Placement::drop_down(
+        "options",
+        "Options",
+        Menu::new([MenuRow::command("action", "edit.paste").into()]),
+    ));
+    let def = Arc::new(draft.build().unwrap());
+    let mut app = TestAppContext::single();
+    let mut sibling = app.clone();
+    let (editor, cx) = app.add_window_view(|w, cx| Editor::new(def.clone(), w, cx));
+    let (other, second) = sibling.add_window_view(|w, cx| Editor::new(def, w, cx));
+    for (host, window) in [(&editor, &mut *cx), (&other, &mut *second)] {
+        window.update(|w, a| {
+            w.draw(a).clear(a);
+            let ribbon = host.read(a).ribbon.clone();
+            assert!(!Ribbon::activate_placement(&ribbon, "options".into(), w, a));
+            assert!(ribbon.read(a).open_menu_id().is_none());
+            assert!(!Ribbon::activate_placement(&ribbon, "action".into(), w, a));
+            assert!(!Ribbon::focus_placement(&ribbon, "action".into(), w, a));
+            ribbon.update(a, |r, cx| {
+                assert!(r.layout_error().is_none());
+                assert!(r.open_menu(&"options".into(), w, cx));
+                assert!(!r.open_menu(&"options".into(), w, cx));
+                assert_eq!(r.open_menu_id(), Some(&"options".into()));
+            });
+            w.draw(a).clear(a);
+            assert!(Ribbon::focus_placement(&ribbon, "action".into(), w, a));
+            assert_eq!(
+                ribbon.read(a).focused_target(w),
+                Some(Target::Placement("action".into()))
+            );
+        });
+    }
+    edge(cx, "enter", true);
+    edge(cx, "enter", false);
+    cx.update(|_, a| {
+        let editor = editor.read(a);
+        assert_eq!(editor.clicks, ["action"]);
+        assert_eq!(editor.executions, ["original"]);
+        assert!(editor.ribbon.read(a).open_menu_id().is_none());
+    });
+    cx.update(|w, a| {
+        let ribbon = editor.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| assert!(r.open_menu(&"options".into(), w, cx)));
+        w.draw(a).clear(a);
+        assert!(Ribbon::activate_placement(&ribbon, "action".into(), w, a));
+        assert_eq!(editor.read(a).clicks, ["action", "action"]);
+        assert!(ribbon.read(a).open_menu_id().is_none());
+    });
+    second.update(|w, a| {
+        assert!(other.read(a).clicks.is_empty());
+        let ribbon = other.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| {
+            assert!(r.close_menu(w, cx));
+            assert!(!r.close_menu(w, cx));
+            assert_eq!(
+                r.focused_target(w),
+                Some(Target::Placement("options".into()))
+            );
+            r.apply(
+                [Update::Enabled(Target::Command("edit.paste".into()), false)],
+                w,
+                cx,
+            )
+            .unwrap();
+            assert!(r.open_menu(&"options".into(), w, cx));
+        });
+        w.draw(a).clear(a);
+        assert!(ribbon.read(a).open_menu_id().is_some());
+    });
+    second.simulate_keystrokes("escape");
+    second.update(|w, a| {
+        let ribbon = other.read(a).ribbon.clone();
+        assert!(ribbon.read(a).open_menu_id().is_none());
+        assert_eq!(
+            ribbon.read(a).focused_target(w),
+            Some(Target::Placement("options".into()))
+        );
+    });
+}
+
+#[test]
 fn unsupported_menu_body_keeps_headers_and_never_mounts_incomplete_commands() {
     use ribbonkit_core::{GroupReduction, Menu, MenuRow};
     use ribbonkit_themes::layout::LayoutError;
@@ -181,7 +265,12 @@ fn unsupported_menu_body_keeps_headers_and_never_mounts_incomplete_commands() {
         group.items.push(Placement::drop_down(
             "options",
             "Options",
-            Menu::new([MenuRow::command("action", "edit.paste").into()]),
+            Menu::new([MenuRow::branch(
+                "branch",
+                "More",
+                Menu::new([MenuRow::command("action", "edit.paste").into()]),
+            )
+            .into()]),
         ));
         let (editor, cx) =
             app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));

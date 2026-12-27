@@ -154,6 +154,7 @@ impl Ribbon {
         let Some(content) = self.view.inline.as_ref().and_then(|i| i.full(id)) else {
             return false;
         };
+        self.dismiss_menu(false, window, cx);
         self.close_flyout(false, window, cx);
         self.groups.epoch = self.groups.epoch.wrapping_add(1);
         let epoch = self.groups.epoch;
@@ -243,6 +244,9 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.groups.open.is_some() {
+            self.close_menu(window, cx);
+        }
         let Some(f) = self.groups.open.take() else {
             return false;
         };

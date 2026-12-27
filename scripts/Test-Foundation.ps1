@@ -10,6 +10,7 @@ param(
     [switch]$Minimized,
     [switch]$Motion,
     [switch]$Accessibility,
+    [switch]$Menus,
     [switch]$PopupProof
 )
 
@@ -889,6 +890,7 @@ try {
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($PopupProof) { & (Join-Path $PSScriptRoot 'PopupProof.ps1') }
     elseif ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    elseif ($Menus) { & (Join-Path $PSScriptRoot 'FoundationMenus.ps1') }
     elseif ($Motion) { Assert-FoundationMotion }
     elseif ($Minimized) {
         Invoke-FoundationControl Foundations

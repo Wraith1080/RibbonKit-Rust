@@ -87,6 +87,8 @@ pub struct InputColors {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuColors {
     pub surface: Rgb,
+    pub heading_background: Rgb,
+    pub heading_text: Rgb,
     pub border: Rgb,
     pub title: Rgb,
     pub help: Rgb,
@@ -121,12 +123,18 @@ pub struct SplitLayers {
 
 impl MenuColors {
     pub(super) fn resolve(mode: Mode, c: Colors, card: ClassicColors) -> Self {
+        let (heading_background, heading_text) = match mode {
+            Mode::Light => (Rgb(0xf0, 0xf0, 0xf0), Rgb(0x20, 0x1f, 0x1e)),
+            Mode::Dark => (Rgb(0x30, 0x30, 0x30), Rgb(0xf2, 0xf2, 0xf2)),
+        };
         let (companion, active_hover) = match mode {
             Mode::Light => (Rgb(236, 236, 236), Rgb(230, 230, 230)),
             Mode::Dark => (Rgb(42, 42, 42), Rgb(51, 51, 51)),
         };
         Self {
             surface: card.flyout,
+            heading_background,
+            heading_text,
             border: card.flyout_border,
             title: c.primary_text,
             help: c.secondary_text,

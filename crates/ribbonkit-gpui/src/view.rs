@@ -15,6 +15,8 @@ pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
+const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+
 fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, Rect)> {
     let key @ Target::Placement(id) = focused? else {
         return None;
@@ -54,7 +56,7 @@ impl Ribbon {
         self.face_label(&node.face, rect, parent, font)
     }
 
-    fn face_label(
+    pub(super) fn face_label(
         &self,
         node: &crate::presentation::Face,
         rect: Rect,
@@ -135,6 +137,9 @@ impl Ribbon {
                     .when(selected, |b| b.text_color(ink(colors.selected_tab_text)));
             }
             Target::Placement(id) => {
+                if self.dropdown(target) {
+                    button = button.aria_expanded(self.open_menu_id() == Some(id));
+                }
                 if let Some(checked) = self.session.placement_state(id).unwrap().checked {
                     button = button.aria_toggled(if checked {
                         Toggled::True
@@ -246,7 +251,8 @@ impl Ribbon {
             }
             _ => false,
         };
-        let pressed = matches!(key, Target::Group(id) if self.open_group_id() == Some(id))
+        let pressed = matches!(key, Target::Placement(id) if self.open_menu_id()==Some(id))
+            || matches!(key, Target::Group(id) if self.open_group_id() == Some(id))
             || self.keyboard_focus.as_ref() == Some(key)
                 && self.press.as_ref().is_some_and(|a| {
                     a.target.as_ref() == Some(key) && a.button != crate::input::Press::Mouse
@@ -310,6 +316,20 @@ impl Ribbon {
             .when_some(item.label, |b, rect| {
                 b.child(self.label(node, rect, item.target, m.font))
             });
+        if let ribbonkit_themes::layout::ItemParts::DropDown { chevron } = item.parts {
+            leaf.button = leaf.button.child(
+                self.place(chevron, item.target).child(
+                    svg().data(DOWN).size_full().text_color(ink(self
+                        .options
+                        .theme
+                        .classic_colors()
+                        .chevron)),
+                ),
+            );
+            if leaf.enabled && self.open_menu_id() == Some(&item.id) {
+                leaf.button = leaf.button.child(self.menu_anchor(cx));
+            }
+        }
         self.outline(leaf, &key, item.chrome, item.target, m.control_radius)
     }
 
@@ -387,7 +407,6 @@ impl Ribbon {
         b: &ribbonkit_themes::layout::OpenerBox,
         cx: &Context<Self>,
     ) -> Control {
-        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
         let key = Target::Group(group.id.clone());
         let node = self.view.nodes[&key].opener.as_ref().unwrap();
         let theme = &self.options.theme;
@@ -470,7 +489,6 @@ impl Ribbon {
         let colors = self.options.theme.classic_colors();
         let m = self.options.theme.metrics().flyout;
         let epoch = f.epoch;
-        let anchor = f.anchor;
         let reveal = focused_rect(group, focused);
         let content = f.scroll.viewport(
             self.contents(div(), group, true, cx),
@@ -502,20 +520,7 @@ impl Ribbon {
                     .top(px(m.padding.top + m.border))
                     .bottom(px(m.padding.bottom + m.border))
                     .child(content),
-            )
-            .on_mouse_down_out(cx.listener(move |r, event: &gpui::MouseDownEvent, w, cx| {
-                if !anchor.contains(&event.position)
-                    && r.groups
-                        .open
-                        .as_ref()
-                        .is_some_and(|f| f.epoch == epoch && !f.owns_point(event.position))
-                {
-                    // Parent chrome can consume this press without taking focus.
-                    // Keep focus inside a temporary body until its own outside
-                    // handler or the actual recipient takes over.
-                    r.close_flyout(r.is_temporary_body_open(), w, cx);
-                }
-            }));
+            );
         let mut result = Control::new(panel, true);
         result.language = self.options.resources.language();
         result
@@ -612,7 +617,6 @@ impl Ribbon {
 
     pub(super) fn temporary_panel(
         &self,
-        dock: gpui::Bounds<gpui::Pixels>,
         bounds: gpui::Bounds<gpui::Pixels>,
         focused: Option<&Target>,
         cx: &Context<Self>,
@@ -636,37 +640,22 @@ impl Ribbon {
             .when(self.transitions.popup_y() != 0., |d| d.overflow_hidden())
             .child(self.body_card(card))
             .child(panel);
-        let Some(epoch) = epoch else {
+        if epoch.is_none() {
             return surface;
         };
-        surface
-            .occlude()
-            .when(self.groups.open.is_some(), |d| {
-                d.child(
-                    gpui::canvas(
-                        move |_, w, a| crate::fitting::defer_flyout(&owner, focus.as_ref(), w, a),
-                        |_, _, _, _| {},
-                    )
-                    .absolute(),
+        surface.occlude().when(self.groups.open.is_some(), |d| {
+            d.child(
+                gpui::canvas(
+                    move |_, w, a| crate::fitting::defer_flyout(&owner, focus.as_ref(), w, a),
+                    |_, _, _, _| {},
                 )
-            })
-            .on_mouse_down_out(cx.listener(move |r, event: &gpui::MouseDownEvent, w, cx| {
-                if r.temporary_epoch() == Some(epoch)
-                    && !dock.contains(&event.position)
-                    && !r
-                        .groups
-                        .open
-                        .as_ref()
-                        .is_some_and(|f| f.owns_point(event.position))
-                {
-                    r.dismiss_temporary(false, w, cx);
-                }
-            }))
+                .absolute(),
+            )
+        })
     }
 
     fn minimize_button(&self, handle: &gpui::FocusHandle, cx: &Context<Self>) -> Control {
         const UP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 4.5 4.5 1 8 4.5" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-        const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
         let mini = self.is_minimized();
         let options = &self.options;
         let c = options.theme.colors();
@@ -722,8 +711,15 @@ impl Render for Ribbon {
             stats.renders += 1;
             stats.last_render = Some(std::time::Instant::now());
         }
+        if self.open_menu_id().is_some() && !self.surfaces.focused(window) {
+            self.dismiss_menu(false, window, cx);
+            if self.focused_target(window).is_none() {
+                self.close_flyout(false, window, cx);
+            }
+        }
         let focused = self.focused_target(window);
         if self.is_temporary_body_open()
+            && !self.surfaces.focused(window)
             && focused.is_none()
             && !self
                 .groups

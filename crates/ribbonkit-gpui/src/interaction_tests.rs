@@ -99,6 +99,61 @@ fn independent_mount_motion_survives_a_sibling_tab_switch() {
 }
 
 #[test]
+fn menu_outside_press_reaches_another_mount_exactly_once() {
+    use ribbonkit_core::{Menu, MenuRow};
+    let mut app = TestAppContext::single();
+    let (pair, cx) = app.add_window_view(|w, cx| {
+        let host = Host::new(w, cx, 2);
+        let mut def = draft();
+        def.tabs[0].groups[0].items.push(Placement::drop_down(
+            "list",
+            "Select",
+            Menu::new([MenuRow::command("row", "edit").into()]),
+        ));
+        let def = std::sync::Arc::new(def.build().unwrap());
+        for ribbon in &host.ribbons {
+            ribbon.update(cx, |r, cx| r.replace_definition(def.clone(), w, cx));
+        }
+        host
+    });
+    let (first, second) = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let host = pair.read(a);
+        (host.ribbons[0].clone(), host.ribbons[1].clone())
+    });
+    for (source, other) in [(&first, &second), (&second, &first)] {
+        let hit = cx.update(|_, a| {
+            let r = source.read(a);
+            let top = r
+                .options
+                .theme
+                .metrics()
+                .frame(&r.view.layout, r.view.layout.body.width)
+                .row
+                .top;
+            assert!(other.read(a).open_menu_id().is_some() || source == &first);
+            r.body
+                .anchor(
+                    r.view.layout.groups[0].items.last().unwrap().target,
+                    top,
+                    false,
+                )
+                .center()
+        });
+        cx.simulate_click(hit, Default::default());
+        cx.run_until_parked();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            assert!(other.read(a).open_menu_id().is_none());
+            assert_eq!(source.read(a).focused_target(w), Some(target("row")));
+        });
+    }
+    edge(cx, "space", true, false);
+    edge(cx, "space", false, false);
+    cx.update(|_, a| assert_eq!(&*pair.read(a).clicks.borrow(), &["1/row"]));
+}
+
+#[test]
 fn a_flyout_escapes_its_parent_clip_and_intercepts_clicks_above_an_independent_mount() {
     let mut app = TestAppContext::single();
     let (host, cx) = app.add_window_view(|w, cx| {

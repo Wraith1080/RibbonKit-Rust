@@ -816,6 +816,10 @@ Across 373 visits to 63 widths, six fit choices and five reversals, all repeated
 
 Use a new run name for another sample.
 
+## M4-D dropdown checks
+
+On 27 December 2026 the [focused GPUI tests](../crates/ribbonkit-gpui/src/menu/tests.rs) exercised a 40-entry definition in a short client. A row drag, thumb drag and line wheel changed the offset with zero additional text measurement requests. After a warm open and 20 F4/Escape cycles the mount retained the same text entry and dock handle counts, with no additional motion requests. The open record owns the row handles and key subscription and was absent on close. Under the controlled GPUI clock the diagnostics stayed unchanged for another two seconds. This checks settled work in the test harness. Native input latency, heap retention and presentation timing remain unmeasured. See [M4-D verification](m4.md#m4-d-results) for the Windows runs.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

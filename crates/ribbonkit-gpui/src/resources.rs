@@ -178,6 +178,9 @@ impl RibbonResources {
 pub(super) struct Icons(HashMap<String, SharedString>);
 
 impl Icons {
+    pub fn menu(&self, key: &str) -> Option<&SharedString> {
+        self.0.get(key)
+    }
     pub fn group(&self, group: &ribbonkit_core::Group) -> Option<&SharedString> {
         self.0.get(group.collapsed_icon.as_ref()?)
     }

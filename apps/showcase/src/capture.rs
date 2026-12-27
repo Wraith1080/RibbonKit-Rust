@@ -11,10 +11,12 @@ pub enum Set {
     Default,
     Foundation,
     Popup,
+    Menu,
 }
 
 pub fn run(set: Set) {
-    let foundation = matches!(set, Set::Foundation);
+    let menu = matches!(set, Set::Menu);
+    let foundation = menu || matches!(set, Set::Foundation);
     let popup = matches!(set, Set::Popup);
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
@@ -23,7 +25,9 @@ pub fn run(set: Set) {
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
-            let (scene_width, scene_height) = if foundation {
+            let (scene_width, scene_height) = if menu {
+                (765, 600)
+            } else if foundation {
                 (765, 540)
             } else {
                 (WIDTH, HEIGHT)
@@ -32,7 +36,7 @@ pub fn run(set: Set) {
             // Allocate enough physical pixels for the largest sample, then crop the padding.
             let max_width = if foundation { WIDE_EDITOR } else { WIDTH };
             let width = px((max_width * 2 + 8) as f32);
-            let height = px((HEIGHT * 2 + 8) as f32);
+            let height = px((HEIGHT.max(scene_height) * 2 + 8) as f32);
             let task = cx.open_window(
                 WindowOptions {
                     show: false,
@@ -46,7 +50,7 @@ pub fn run(set: Set) {
                 },
                 move |window, cx| {
                     cx.new(|cx| {
-                        let mut demo = Showcase::new(window, cx, Instant::now(), true, None);
+                        let mut demo = Showcase::new(window, cx, Instant::now(), !menu, None);
                         if popup {
                             demo.proof = Some(crate::popup_proof::ProofScene::new(window, cx));
                         }
@@ -97,7 +101,9 @@ pub fn run(set: Set) {
                         })
                         .expect("check page and theme shortcuts");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if foundation {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if menu {
+                    "../../artifacts/menu"
+                } else if foundation {
                     "../../artifacts/foundation"
                 } else if popup {
                     "../../artifacts/popup"
@@ -163,7 +169,12 @@ pub fn run(set: Set) {
                         println!("stack {percent}%");
                         continue;
                     }
-                    let scenes: &[(Page, &str)] = if foundation {
+                    let scenes: &[(Page, &str)] = if menu {
+                        &[
+                            (Page::Foundation, "light-menu-compact-ltr"),
+                            (Page::Foundation, "dark-menu-touch-rtl"),
+                        ]
+                    } else if foundation {
                         &[
                             (Page::Foundation, "light-compact-ltr"),
                             (Page::Foundation, "dark-touch-rtl"),
@@ -221,7 +232,8 @@ pub fn run(set: Set) {
                                 cx.notify();
                             })
                             .expect("set scene");
-                        let adaptive_scene = name.contains("-flyout-")
+                        let adaptive_scene = menu
+                            || name.contains("-flyout-")
                             || name.contains("-collapsed-")
                             || name.contains("-temporary-")
                             || name.contains("-minimized-");
@@ -234,6 +246,26 @@ pub fn run(set: Set) {
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
                                 if let Some(ribbon) = mounted {
+                                    if menu {
+                                        let long = name.contains("-touch-");
+                                        let id = if long { "sections" } else { "select" }.into();
+                                        ribbon.update(cx, |r, cx| {
+                                            assert!(r.open_menu(&id, window, cx))
+                                        });
+                                        window.draw(cx).clear(cx);
+                                        window.dispatch_keystroke(
+                                            gpui::Keystroke::parse(if long {
+                                                "end"
+                                            } else {
+                                                "home"
+                                            })
+                                            .unwrap(),
+                                            cx,
+                                        );
+                                        window.draw(cx).clear(cx);
+                                        assert_eq!(ribbon.read(cx).open_menu_id(), Some(&id));
+                                        return window.render_to_image();
+                                    }
                                     if name.contains("-minimized-") {
                                         assert!(ribbon.read(cx).is_minimized());
                                         assert!(ribbon.read(cx).inline_fit().is_none());
@@ -302,7 +334,23 @@ pub fn run(set: Set) {
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
-                        if name.contains("-inline-") {
+                        if menu {
+                            // Probe the empty end of the heading and the inset above it.
+                            // The RTL fixture is already scrolled to the final row.
+                            let (x, y, fill, card) = if name.starts_with("dark-") {
+                                (470, 247, 0x30, 0x20)
+                            } else {
+                                (375, 207, 0xf0, 0xff)
+                            };
+                            let at =
+                                |y: u32| scene.get_pixel(x * percent / 100, y * percent / 100).0;
+                            assert_eq!(at(y), [fill, fill, fill, 255], "heading {name} {percent}%");
+                            assert_eq!(
+                                at(y - 18),
+                                [card, card, card, 255],
+                                "inset {name} {percent}%"
+                            );
+                        } else if name.contains("-inline-") {
                             // Painter, Cut, Copy and Paste in the very same draw as the
                             // tier check. Catch a stale subtree even if the fit is right.
                             let icons = match name {
@@ -373,7 +421,7 @@ pub fn run(set: Set) {
                         println!("{name} {percent}% {w}x{h}");
                     }
                 }
-                if foundation {
+                if foundation && !menu {
                     let ribbon = handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;

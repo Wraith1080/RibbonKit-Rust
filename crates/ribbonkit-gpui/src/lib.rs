@@ -8,6 +8,7 @@ mod focus;
 mod input;
 #[cfg(test)]
 mod interaction_tests;
+mod menu;
 mod minimized;
 #[cfg(feature = "popup-proof")]
 mod popup_proof;

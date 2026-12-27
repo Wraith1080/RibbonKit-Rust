@@ -78,6 +78,14 @@ impl Language {
                 .text("edit.find", "Cari")
                 .text("edit.replace", "Ganti")
                 .text("edit.select", "Pilih semua")
+                .text("tab.controls", "Kontrol")
+                .text("group.selection", "Pilihan")
+                .text("select", "Pilih")
+                .text("sections", "Pilih bagian")
+                .text("select.heading", "Alat pemilihan")
+                .text("sections.heading", "Bagian dokumen")
+                .text("edit.objects", "Pilih objek")
+                .text("edit.similar", "Pilih teks serupa")
                 .text("font.launcher", "Opsi fon lainnya")
                 .text("clipboard.launcher", "Opsi papan klip")
                 .text("view.launcher", "Opsi tampilan"),
@@ -167,6 +175,13 @@ impl Language {
                     Target::Placement("font.launcher".into()),
                     "More font options · 字体",
                 ),
+        };
+        let strings = if matches!(self, Self::Indonesian) {
+            (1..=40).fold(strings, |s, n| {
+                s.text(format!("section.{n}"), format!("Bagian {n}"))
+            })
+        } else {
+            strings
         };
         strings
             .icon("bold.svg", "editor/bold.svg")

@@ -107,6 +107,7 @@ impl Showcase {
         let session = self.foundation().session(cx);
         let on = demo.selected_for(option, session);
         let (key, label) = match option {
+            Setting::Controls => ("controls", "Controls".into()),
             Setting::Adaptive => ("adaptive", "Adaptive".into()),
             Setting::ReduceMotion => ("reduce-motion", "Reduce motion".into()),
             Setting::InlineOnly => ("inline-only", "Inline only".into()),
@@ -333,6 +334,9 @@ impl Showcase {
                     .border_color(p.line)
                     .pt(px(8.))
                     .child(self.option(Adaptive, p, cx))
+                    .when(!demo.inline_only, |bar| {
+                        bar.child(self.option(Controls, p, cx))
+                    })
                     .when(!demo.adaptive, |bar| {
                         bar.child(swatch("Marker", c.selected_tab_underline))
                             .child(swatch("Check", c.checked))
@@ -347,28 +351,30 @@ impl Showcase {
                         if self.foundation().ribbon.read(cx).inline_widths().is_none() {
                             return bar.child("Select Home for inline sizing");
                         }
-                        bar.child(self.option(InlineOnly, p, cx))
-                            .child(self.option(Width, p, cx))
-                            .child(self.option(Inspect, p, cx))
-                            .child(
-                                div()
-                                    .id("fit")
-                                    .accessibility_id("foundation.fit")
-                                    .role(Role::Label)
-                                    .when_some(demo.report.clone(), |label, report| {
-                                        label.aria_value(report)
-                                    })
-                                    .text_size(px(12.))
-                                    .text_color(p.muted)
-                                    .child(demo.report.clone().unwrap_or_else(|| {
-                                        if demo.inline_only {
-                                            "Resize and scroll"
-                                        } else {
-                                            "Click a collapsed group"
-                                        }
-                                        .into()
-                                    })),
-                            )
+                        bar.when(!demo.controls, |bar| {
+                            bar.child(self.option(InlineOnly, p, cx))
+                        })
+                        .child(self.option(Width, p, cx))
+                        .child(self.option(Inspect, p, cx))
+                        .child(
+                            div()
+                                .id("fit")
+                                .accessibility_id("foundation.fit")
+                                .role(Role::Label)
+                                .when_some(demo.report.clone(), |label, report| {
+                                    label.aria_value(report)
+                                })
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(demo.report.clone().unwrap_or_else(|| {
+                                    if demo.inline_only {
+                                        "Resize and scroll"
+                                    } else {
+                                        "Click a collapsed group"
+                                    }
+                                    .into()
+                                })),
+                        )
                     }),
             )
     }

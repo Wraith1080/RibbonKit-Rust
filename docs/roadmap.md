@@ -8,7 +8,7 @@
 
 **[M3-I](m3.md#m3-i-verification) is committed at `be41655`.** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. The [matched Intel comparison](performance.md#m3-i-integration) is the M4 reference.
 
-**[M4-C](m4.md#m4-c-results) is ready for review.** The [M4-B model](m4.md#m4-b-results) is committed at `6b6f09b`. Themes now measures typed placements, menu rows and popup positions. [M4-D](m4.md#m4-d) adds live dropdowns, followed by splits in E. The `--popup-proof` diagnostic stays separate from the ordinary ribbon. The [M3-I executable](m4.md#before-the-first-build) is preserved. IME remains outside scope.
+**[M4-D](m4.md#m4-d-results) is ready for review.** The [M4-C geometry](m4.md#m4-c-results) is committed at `91bd7f9`. Flat dropdowns now work in the dock, collapsed groups and temporary body. Use Ctrl+5 → Controls to try them. [M4-E](m4.md#m4-e) covers split primaries and arrows. The `--popup-proof` diagnostic stays separate from the ordinary ribbon. The [M3-I executable](m4.md#before-the-first-build) is preserved. IME remains outside scope.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

@@ -10,7 +10,9 @@ Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](c
 
 Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths.
 
-Use `Placement::new` for buttons, `Placement::drop_down` for a menu opener and `Placement::split` for a primary command with its own menu. The [core examples](crates/ribbonkit-core/tests/menus.rs) cover shared commands and independent arrow availability. The [geometry examples](crates/ribbonkit-themes/tests/menus.rs) show how to measure the parts and position a menu. GPUI still reports `Ribbon::layout_error()` for presentations awaiting input support. Ctrl+5 continues to use the M3 presentations.
+Use `Placement::new` for buttons, `Placement::drop_down` for a menu opener and `Placement::split` for a primary command with its own menu. The [core examples](crates/ribbonkit-core/tests/menus.rs) cover shared commands and independent arrow availability. The [geometry examples](crates/ribbonkit-themes/tests/menus.rs) show how to measure the parts and position a menu. GPUI renders flat dropdowns with an optional heading, command rows and separators. Splits, nested menus, sections, rich rows, custom slots and in-group dividers still report `Ribbon::layout_error()` while their input support is pending.
+
+Use [Ribbon::open_menu](crates/ribbonkit-gpui/src/menu.rs) for a mounted dropdown, `open_menu_id()` to query it and `close_menu` to return to the opener. The view rechecks the anchor at prepaint. `activate_placement` rejects pure openers and closed menu rows. Use a row's placement ID to focus or invoke it while open. An action closes its original menu, group and temporary body after delivery. A toggle stays open.
 
 ## Measure a fixed ribbon
 
@@ -84,6 +86,8 @@ cargo run --offline --locked --release -p showcase
 ## Try the ribbon
 
 Run the showcase from the repository root and press **Ctrl+5**. [Foundations](apps/showcase/src/foundation/mount.rs) creates the reusable ribbon on first visit and retains it when you change pages. The former preview flag has been removed.
+
+Choose **Controls** in the bottom bar to enable adaptive layout and select the Controls tab. **Select** has a heading, disabled command and separator. **Select section** has 40 commands. Try Up to start at the end, Home and End to reveal rows, and Escape to return one level. Cycle **Width** to **Collapsed** to try the same menus in the Selection group. Minimize the ribbon and click the Controls tab to try the temporary body. The focused Windows check is `.\scripts\Test-Foundation.ps1 -Menus`. The optional `--capture-menu` scene uses the `visual-tests` feature.
 
 ```powershell
 .\scripts\Use-Workspace.ps1

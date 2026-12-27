@@ -40,7 +40,63 @@ impl AssetSource for Assets {
     }
 }
 
-pub(super) fn editor_definition(adaptive: bool, inline_only: bool) -> RibbonDefinition {
+fn controls_tab(commands: &mut Vec<Command>) -> Tab {
+    use ribbonkit_core::{Control, Label, Menu, MenuEntry, MenuRow};
+    let dropdown = |id: &str, title: &str, mut menu: Menu| {
+        let mut label = Label::new(title);
+        label.localization_key = Some(id.into());
+        let mut heading = Label::new(if id == "select" {
+            "Selection tools"
+        } else {
+            "Document sections"
+        });
+        heading.localization_key = Some(format!("{id}.heading"));
+        menu.heading = Some(heading);
+        let mut item = Placement::with_control(id, Control::DropDown { label, menu });
+        item.size = ControlSize::Medium;
+        item
+    };
+    let mut group = Group::new("group.selection", "Selection");
+    group.reduction = GroupReduction::Collapse;
+    for (id, label) in [
+        ("edit.objects", "Select objects"),
+        ("edit.similar", "Select similar text"),
+    ] {
+        commands.push(Command::new(id, label, CommandKind::Action));
+    }
+    group.items.push(dropdown(
+        "select",
+        "Select",
+        Menu::new([
+            MenuRow::command("select.all", "edit.select").into(),
+            MenuRow::command("select.objects", "edit.objects").into(),
+            MenuRow::command("select.hidden", "edit.find").into(),
+            MenuEntry::Separator,
+            MenuRow::command("select.similar", "edit.similar").into(),
+        ]),
+    ));
+    let sections = Menu::new((1..=40).map(|n| {
+        let id = format!("section.{n}");
+        commands.push(Command::new(
+            id.clone(),
+            format!("Section {n}"),
+            CommandKind::Action,
+        ));
+        MenuRow::command(format!("select.{n}"), id).into()
+    }));
+    group
+        .items
+        .push(dropdown("sections", "Select section", sections));
+    let mut tab = Tab::new("tab.controls", "Controls");
+    tab.groups.push(group);
+    tab
+}
+
+pub(super) fn editor_definition(
+    adaptive: bool,
+    inline_only: bool,
+    controls: bool,
+) -> RibbonDefinition {
     let mut draft = editor::editor();
     let home = &mut draft.tabs[0];
     home.groups[0].launcher.as_mut().unwrap().visible = true;
@@ -147,6 +203,9 @@ pub(super) fn editor_definition(adaptive: bool, inline_only: bool) -> RibbonDefi
             draft.tabs.push(tab);
         }
     }
+    if controls {
+        draft.tabs.insert(1, controls_tab(&mut draft.commands));
+    }
     // Preserve the fixture's explicit keys. This host uses stable IDs as
     // catalog keys for labels that have no assigned key yet.
     for command in &mut draft.commands {
@@ -202,7 +261,7 @@ impl Showcase {
         let host = cx.weak_entity();
         let ribbon = cx.new(|cx| {
             Ribbon::new(
-                RibbonSession::new(editor_definition(false, false)),
+                RibbonSession::new(editor_definition(false, false, false)),
                 options,
                 window,
                 cx,
@@ -302,12 +361,14 @@ impl Foundation {
                     || scene.contains("-collapsed-")
                     || scene.contains("-minimized-")
                     || scene.contains("-temporary-")
+                    || scene.contains("-menu-")
                     || scene.contains("-flyout-"),
             ),
             (
                 Setting::InlineOnly,
                 scene.contains("-inline-") || scene.contains("-scroll-"),
             ),
+            (Setting::Controls, scene.contains("-menu-")),
             (Setting::Narrow, scene.contains("-scroll-")),
             (Setting::Touch, touch),
             (Setting::Direction, scene.ends_with("-rtl")),
@@ -324,6 +385,7 @@ impl Foundation {
             use super::demo::PreviewWidth;
             self.demo.width = match scene {
                 "light-inline-full" => PreviewWidth::Full,
+                _ if scene.contains("-menu-") => PreviewWidth::Auto,
                 "light-inline-step" => PreviewWidth::Step,
                 _ if self.demo.narrow || scene.ends_with("-motion") => PreviewWidth::Auto,
                 _ => PreviewWidth::Minimum,
@@ -337,6 +399,7 @@ impl Foundation {
             window.blur(cx);
         }
         self.ribbon.update(cx, |r, cx| {
+            r.close_menu(window, cx);
             r.close_temporary_body(window, cx);
             r.set_minimized(
                 scene.contains("-minimized-") || scene.contains("-temporary-"),

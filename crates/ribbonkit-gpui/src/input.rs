@@ -163,6 +163,18 @@ impl Route {
                 return;
             }
             let stroke = &event.keystroke;
+            let m = stroke.modifiers;
+            if let Target::Placement(id) = &self.target
+                && r.dropdown(&self.target)
+                && ((!m.modified() && matches!(stroke.key.as_str(), "up" | "down" | "f4"))
+                    || (m.alt && !m.control && !m.platform && !m.shift && stroke.key == "down"))
+            {
+                if !event.is_held {
+                    r.show_menu(id, stroke.key == "up", window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
             if stroke.modifiers.modified() {
                 r.cancel_press(cx);
                 return;
@@ -242,6 +254,16 @@ impl Route {
                     None
                 }
                 Target::Placement(id) => {
+                    if r.dropdown(&self.target) {
+                        if press != Some(Press::Mouse) {
+                            if r.open_menu_id() == Some(id) {
+                                r.close_menu(window, cx);
+                            } else {
+                                r.open_menu(id, window, cx);
+                            }
+                        }
+                        return None;
+                    }
                     #[cfg(feature = "popup-proof")]
                     {
                         branch = r.proof_path();
@@ -264,7 +286,8 @@ impl Route {
                     if branch != r.proof_path() {
                         return;
                     }
-                    if r.temporary_epoch() != body
+                    if r.open_menu_id().is_some()
+                        || r.temporary_epoch() != body
                         || r.groups
                             .open
                             .as_ref()
@@ -306,6 +329,9 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
+        if let Some(route) = ribbon.read(cx).row_route(&id) {
+            return ribbon.update(cx, |r, cx| r.focus_row(route, &id, window, cx));
+        }
         Self::focus_target(ribbon, Target::Placement(id), window, cx)
     }
 
@@ -321,7 +347,8 @@ impl Ribbon {
         route.live(r) && r.handles[&route.target].is_focused(window)
     }
 
-    /// Deliver a direct activation through the same route as an accessible click.
+    /// Deliver a direct primary or open menu row activation. Pure dropdowns
+    /// require [Self::open_menu] and never dispatch a command themselves.
     /// Returns whether the host received a click, including event-only launchers.
     /// A placement in a closed group or minimized body is unavailable. Address the
     /// command directly in the host for an application-level shortcut.
@@ -332,14 +359,22 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        Route::new(ribbon, Target::Placement(id), cx).commit(Click::Direct, window, cx)
+        if let Some(route) = ribbon.read(cx).row_route(&id) {
+            return Self::invoke_row(&ribbon.downgrade(), route, &id, false, window, cx);
+        }
+        let target = Target::Placement(id);
+        if ribbon.read(cx).dropdown(&target) {
+            return false;
+        }
+        Route::new(ribbon, target, cx).commit(Click::Direct, window, cx)
     }
 
     /// Disarm without dispatching. Hosts receiving an external interruption
     /// (for example a native capture-loss notification) can forward it here.
     /// Returns whether a press was pending.
     pub fn cancel_press(&mut self, cx: &mut Context<Self>) -> bool {
-        let armed = self.press.take().is_some()
+        let armed = self.surfaces.cancel()
+            | self.press.take().is_some()
             | self.strip.stop()
             | self.body.stop()
             | self.groups.open.as_ref().is_some_and(|f| f.scroll.stop());
@@ -367,7 +402,33 @@ impl Ribbon {
         let click = route.clone();
         let focus = route.clone();
         let reveal = route.clone();
-        let element = if let Target::Group(id) = &route.target {
+        let element = if self.dropdown(&route.target) {
+            let expand = route.clone();
+            let collapse = route.clone();
+            let epoch = self.surfaces.epoch();
+            element
+                .on_a11y_action(Action::Expand, move |_, w, a| {
+                    let _ = expand.ribbon.update(a, |r, cx| {
+                        if expand.live(r)
+                            && let Target::Placement(id) = &expand.target
+                        {
+                            r.open_menu(id, w, cx);
+                        }
+                    });
+                })
+                .on_a11y_action(Action::Collapse, move |_, w, a| {
+                    let _ = collapse.ribbon.update(a, |r, cx| {
+                        if collapse.live(r)
+                            && epoch.is_some()
+                            && r.surfaces.epoch() == epoch
+                            && let Target::Placement(id) = &collapse.target
+                            && r.open_menu_id() == Some(id)
+                        {
+                            r.close_menu(w, cx);
+                        }
+                    });
+                })
+        } else if let Target::Group(id) = &route.target {
             let expand = route.clone();
             let collapse = route.clone();
             let epoch = self
@@ -430,7 +491,18 @@ impl Ribbon {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let _ = mouse.ribbon.update(cx, |r, cx| {
                     if mouse.live(r) {
-                        Route::arm(Some(&mouse.target), r, Press::Mouse, window, cx);
+                        if let Target::Placement(id) = &mouse.target
+                            && r.dropdown(&mouse.target)
+                        {
+                            window.prevent_default();
+                            if r.open_menu_id() == Some(id) {
+                                r.close_menu(window, cx);
+                            } else {
+                                r.open_menu(id, window, cx);
+                            }
+                        } else {
+                            Route::arm(Some(&mouse.target), r, Press::Mouse, window, cx);
+                        }
                     } else {
                         // A stale GPUI hitbox must not take focus from the repaired target.
                         window.prevent_default();
@@ -535,13 +607,19 @@ impl Ribbon {
 // Attach on every frame so a down and up before the next paint are covered.
 pub(super) fn watch_pointer(ribbon: WeakEntity<Ribbon>, window: &mut Window) {
     let down = ribbon.clone();
-    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, w, cx| {
         if phase.capture() {
-            cancel_if_armed(&down, cx, false);
+            let _ = down.update(cx, |r, cx| r.capture_press(event.position, w, cx));
         }
     });
     let motion = ribbon.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase.capture()
+            && let Some(entity) = motion.upgrade()
+            && entity.read(cx).open_menu_id().is_some()
+        {
+            entity.update(cx, |r, cx| r.menu_motion(event, cx));
+        }
         if phase.capture()
             && (event.pressed_button != Some(MouseButton::Left)
                 || motion.upgrade().is_some_and(|entity| {
@@ -566,6 +644,18 @@ pub(super) fn watch_pointer(ribbon: WeakEntity<Ribbon>, window: &mut Window) {
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if !phase.capture() {
             return;
+        }
+        if let Some(entity) = ribbon.upgrade()
+            && let Some(epoch) = entity.read(cx).surfaces.epoch()
+        {
+            let weak = ribbon.clone();
+            cx.defer(move |a| {
+                let _ = weak.update(a, |r, cx| {
+                    if r.surfaces.epoch() == Some(epoch) && r.surfaces.cancel() {
+                        cx.notify();
+                    }
+                });
+            });
         }
         if event.button != MouseButton::Left
             || ribbon.upgrade().is_some_and(|r| r.read(cx).repeating())

@@ -151,6 +151,7 @@ impl Ribbon {
             .iter()
             .find(|(_, h)| h.is_focused(window))
             .map(|(key, _)| key.clone())
+            .or_else(|| self.surfaces.row(window))
     }
 
     fn header_neighbor(&self, id: &TabId, movement: Move) -> Option<Target> {
@@ -247,13 +248,14 @@ impl Ribbon {
         self.retire_invalid_body();
         let mut old = std::mem::take(&mut self.handles);
         let remeasured = previous.is_some();
-        let previous = previous.unwrap_or(&self.view);
-        let changed_tab = previous.panel != self.view.panel;
+        let changed_tab = previous.is_some_and(|p| p.panel != self.view.panel);
         // A replacement can move the same placement ID to a different tab.
         let lost_panel_focus = changed_tab
-            && old.iter().any(|(t, handle)| {
-                matches!(t, Target::Placement(_) | Target::Group(_)) && handle.is_focused(window)
-            });
+            && (self.surfaces.focused(window)
+                || old.iter().any(|(t, handle)| {
+                    matches!(t, Target::Placement(_) | Target::Group(_))
+                        && handle.is_focused(window)
+                }));
         self.entry = None;
         if self.body_visible()
             && let Some(inline) = &self.view.inline
@@ -314,6 +316,8 @@ impl Ribbon {
             let stop = matches!(target, Target::Placement(_));
             self.handles.insert(target.clone(), handle.tab_stop(stop));
         }
+        self.reconcile_menu(&old, window, cx);
+        let previous = previous.unwrap_or(&self.view);
         if let Some(target) = &self.entry {
             let handle = self.handles.get_mut(target).unwrap();
             *handle = handle.clone().tab_stop(true);

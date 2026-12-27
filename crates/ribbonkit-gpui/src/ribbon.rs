@@ -44,7 +44,7 @@ pub struct RibbonDiagnostics {
 pub struct Ribbon {
     pub(super) session: RibbonSession,
     pub(super) options: RibbonOptions,
-    icons: Icons,
+    pub(super) icons: Icons,
     pub(super) view: Presentation,
     pub(super) cache: TextCache,
     pub(super) strip: Scroll,
@@ -53,6 +53,7 @@ pub struct Ribbon {
     pub(super) motion: Motion,
     pub(super) transitions: crate::transitions::Transitions,
     pub(super) groups: crate::flyout::Groups,
+    pub(super) surfaces: crate::menu::Surfaces,
     pub(super) minimize: crate::minimized::Minimize,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
@@ -89,6 +90,7 @@ impl Ribbon {
             motion: Motion::default(),
             transitions: Default::default(),
             groups: Default::default(),
+            surfaces: Default::default(),
             keyboard_focus: None,
             handles: HashMap::new(),
             entry: None,
@@ -100,6 +102,7 @@ impl Ribbon {
         this.reconcile_focus(None, window, cx);
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
+                this.dismiss_menu(false, w, cx);
                 this.dismiss_temporary(false, w, cx);
                 this.close_flyout(false, w, cx);
                 this.cancel_press(cx);
@@ -194,6 +197,7 @@ impl Ribbon {
         cx: &mut Context<Self>,
     ) {
         let previous = self.session.selected_tab().cloned();
+        self.close_menu(window, cx);
         self.dismiss_temporary(true, window, cx);
         self.close_flyout(true, window, cx);
         self.groups.remembered.clear();
@@ -278,6 +282,7 @@ impl Ribbon {
         }
         self.suspended = value;
         if value {
+            self.close_menu(window, cx);
             self.dismiss_temporary(false, window, cx);
             self.close_flyout(false, window, cx);
             self.transitions = Default::default();
@@ -323,6 +328,7 @@ impl Ribbon {
         }
         self.strip.interrupt();
         self.body.interrupt();
+        self.surfaces.cancel();
         self.press = None;
         self.generation = self.generation.wrapping_add(1);
     }

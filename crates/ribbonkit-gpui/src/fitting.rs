@@ -306,8 +306,9 @@ impl Element for FittedRibbon {
                     r.transitions = Default::default();
                     return None;
                 };
+                r.surfaces.temporary = Some((bounds, body));
                 Some((
-                    r.temporary_panel(bounds, body, self.focused.as_ref(), cx)
+                    r.temporary_panel(body, self.focused.as_ref(), cx)
                         .into_any_element(),
                     body,
                 ))

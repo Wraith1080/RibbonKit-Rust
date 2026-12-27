@@ -80,6 +80,7 @@ impl Ribbon {
         if self.is_minimized() == minimized {
             return false;
         }
+        self.close_menu(window, cx);
         self.close_flyout(true, window, cx);
         let owned = self.body_owns_focus(window);
         self.minimize.temporary = None;
@@ -268,6 +269,8 @@ impl Ribbon {
         if self.minimize.temporary.take().is_none() {
             return false;
         }
+        self.close_menu(w, cx);
+        self.surfaces.temporary = None;
         self.transitions.popup(false, self.motion_start(cx));
         self.close_flyout(restore, w, cx);
         if self.body_owns_focus(w) && (!restore || !self.focus_entry(w, cx)) {

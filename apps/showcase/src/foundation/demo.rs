@@ -13,6 +13,7 @@ const TEAL: Rgb = Rgb(0, 121, 107);
 pub(super) enum Setting {
     ReduceMotion,
     Adaptive,
+    Controls,
     InlineOnly,
     Width,
     Inspect,
@@ -70,6 +71,7 @@ pub(super) struct Demo {
     pub rtl: bool,
     pub narrow: bool,
     pub adaptive: bool,
+    pub controls: bool,
     pub inline_only: bool,
     reduce_motion: bool,
     pub width: PreviewWidth,
@@ -90,6 +92,7 @@ impl Default for Demo {
             rtl: false,
             narrow: false,
             adaptive: false,
+            controls: false,
             inline_only: false,
             reduce_motion: false,
             width: PreviewWidth::Auto,
@@ -117,6 +120,7 @@ impl Demo {
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
         match option {
             Setting::Adaptive => self.adaptive,
+            Setting::Controls => self.controls,
             Setting::InlineOnly => self.inline_only,
             Setting::ReduceMotion => self.reduce_motion,
             Setting::Width | Setting::Inspect => false,
@@ -178,8 +182,13 @@ impl Demo {
                 self.reduce_motion = next;
                 ribbon.set_reduce_motion(next, cx);
             }
-            Setting::Adaptive | Setting::InlineOnly => {
-                if matches!(option, Setting::Adaptive) {
+            Setting::Adaptive | Setting::InlineOnly | Setting::Controls => {
+                if matches!(option, Setting::Controls) {
+                    self.controls = next;
+                    self.adaptive = true;
+                    self.inline_only = false;
+                } else if matches!(option, Setting::Adaptive) {
+                    self.controls = false;
                     self.adaptive = next;
                     self.inline_only = false;
                 } else {
@@ -189,7 +198,7 @@ impl Demo {
                 ribbon.set_minimized(false, window, cx);
                 ribbon.set_minimizable(self.adaptive && !self.inline_only, window, cx);
                 ribbon.replace_definition(
-                    super::mount::editor_definition(self.adaptive, self.inline_only),
+                    super::mount::editor_definition(self.adaptive, self.inline_only, self.controls),
                     window,
                     cx,
                 );
@@ -199,6 +208,21 @@ impl Demo {
                     .is_some_and(|id| ribbon.session().definition().tab(id).is_none())
                 {
                     self.hidden = None;
+                }
+                if self.controls {
+                    ribbon
+                        .apply(
+                            [
+                                Update::Enabled(Target::Placement("select.objects".into()), false),
+                                Update::Visible(Target::Placement("select.hidden".into()), false),
+                            ],
+                            window,
+                            cx,
+                        )
+                        .unwrap();
+                    ribbon
+                        .select_tab("tab.controls".into(), window, cx)
+                        .unwrap();
                 }
                 if self.adaptive {
                     update = Some(Update::Enabled(

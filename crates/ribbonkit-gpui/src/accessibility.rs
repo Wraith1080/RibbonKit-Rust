@@ -8,6 +8,7 @@ use gpui::{
 
 pub(super) struct Control {
     pub clip: Option<crate::viewport::Scroll>,
+    pub menu_clip: Option<accesskit::Rect>,
     pub button: Stateful<Div>,
     pub enabled: bool,
     pub required: bool,
@@ -20,6 +21,7 @@ impl Control {
             button,
             enabled,
             clip: None,
+            menu_clip: None,
             required: false,
             language: None,
         }
@@ -54,6 +56,16 @@ impl Element for Control {
         }
         if let Some(clip) = &self.clip {
             clip.clip(node);
+        }
+        if let Some(clip) = self.menu_clip
+            && let Some(bounds) = node.bounds()
+        {
+            let visible = bounds.intersect(clip);
+            if visible.is_empty() {
+                node.clear_bounds();
+            } else {
+                node.set_bounds(visible);
+            }
         }
         if self.required {
             node.set_required();
