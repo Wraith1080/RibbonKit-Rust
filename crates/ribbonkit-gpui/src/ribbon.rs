@@ -119,6 +119,12 @@ impl Ribbon {
         &self.session
     }
 
+    /// A failed body projection leaves only the tab strip mounted. The next
+    /// successful layout clears the error, even without diagnostics enabled.
+    pub fn layout_error(&self) -> Option<&ribbonkit_themes::layout::LayoutError> {
+        self.view.error.as_ref()
+    }
+
     /// Available when enabled through [`RibbonOptions::diagnostics`].
     pub fn diagnostics(&self) -> Option<RibbonDiagnostics> {
         self.cache.stats.map(|stats| RibbonDiagnostics {

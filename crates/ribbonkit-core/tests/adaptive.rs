@@ -1,6 +1,6 @@
 //! Author and edit adaptive definitions through the public, portable API.
 use ribbonkit_core::{
-    Command, CommandKind,
+    Command, CommandKind, Control,
     ControlSize::{Large, Medium, Small},
     DefinitionErrorKind, Group, GroupLayout, GroupReduction,
     GroupTier::{Collapsed, Full, Intermediate, Smallest},
@@ -71,7 +71,8 @@ fn clipboard_uses_the_last_declared_size_and_opens_at_full_size() {
 fn migrated_exhaustive_literals_match_constructor_defaults() {
     let item = Placement {
         id: "home.cut".into(),
-        command: "cut".into(),
+        control: Control::Button("cut".into()),
+        separator_before: false,
         size: Large,
         reduced_sizes: ReducedSizes::Keep,
         icon: None,
@@ -140,7 +141,7 @@ fn adaptive_edits_keep_validation_locations_in_authored_order() {
     group.reduction = GroupReduction::Collapse;
     group.reduction_priority = Some(i32::MAX);
     group.label.fallback.clear();
-    group.items[1].command = "missing".into();
+    group.items[1].control = Control::Button("missing".into());
     let errors = draft.validate().unwrap_err();
     assert_eq!(errors, draft.build().unwrap_err());
     assert_eq!(errors.0.len(), 2);

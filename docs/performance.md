@@ -781,6 +781,28 @@ Remove-Item Env:RIBBONKIT_TRACE_IDLE
 
 On 27 December 2026 the [focused Windows test](m4.md#m4-a-results) sampled both mounts at 125% on Intel(R) Graphics 32.0.101.8804. While the four cards were open with reduced motion, the render counts stayed constant across the scripted 1.6-second pause. The last unchanged state before Escape had 19 renders per mount in debug and 18 in release. The next observed change was the return to More options, 1,953 ms and 2,055 ms later respectively. Both mounts reported zero animation requests throughout. These are sampled ribbon counters. They do not measure GPU presentations or compare ordinary workloads with M3-I.
 
+## M4-B command routing
+
+On 27 December 2026 the [M4-B checks](m4.md#m4-b-results) used the ordinary release build on AC at 1920 × 1200, 60 Hz, 125%, Intel(R) Graphics 32.0.101.8804. The two focused probes used the same executable. Both matched the cache and focus counts from the saved M3-I logs in `m3i-idle-01` and `m3i-controls-01`.
+
+| Workload | Settled interval | Cache entries | Focus handles | Renders while settled |
+| --- | ---: | ---: | ---: | ---: |
+| Foundations | 6.009 s | 15 | 13 | 0 |
+| Restored adaptive ribbon | 300 ms | 32 | 17 | 0 |
+
+Foundations had zero notifications, projections, arrangements, intrinsic requests or misses. The three adaptive surface cycles produced 12 clicks, nine executions and six selections. The restored ribbon requested no motion. These single samples check idle behavior and retention of the measured items. Full paired timing comparisons remain in M4-P.
+
+The [portable wide-menu test](../crates/ribbonkit-core/tests/menus.rs) times the build of a prepared draft, then resolves every row in reverse order and checks each ID. One release run measured 170.4 µs and 38.6 µs for 1,000 rows, then 1.4921 ms and 539.3 µs for 10,000 rows. The test asserts identity, with no wall-clock threshold. Source inspection shows a single authored traversal with expected constant-time index operations per entry. Lookup follows at most four indexed entries without scanning siblings.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+cargo test --offline --locked --release -p ribbonkit-core --test menus wide_menus -- --nocapture
+$env:RIBBONKIT_TRACE_IDLE = '1'
+.\scripts\Measure-Showcase.ps1 -Profile release -ExpectedAdapter 'Intel(R) Graphics' -Workload foundation,ribbon-surfaces -RunName m4b-commands-01
+```
+
+Use a fresh run name for another sample.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

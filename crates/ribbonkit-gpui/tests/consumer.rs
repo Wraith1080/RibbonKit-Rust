@@ -170,6 +170,72 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn unsupported_menu_body_keeps_headers_and_never_mounts_incomplete_commands() {
+    use ribbonkit_core::{GroupReduction, Menu, MenuRow};
+    use ribbonkit_themes::layout::LayoutError;
+    for reduction in [GroupReduction::Fixed, GroupReduction::ResizeThenCollapse] {
+        let mut app = TestAppContext::single();
+        let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+        let group = &mut draft.tabs[0].groups[0];
+        group.reduction = reduction;
+        group.items.push(Placement::drop_down(
+            "options",
+            "Options",
+            Menu::new([MenuRow::command("action", "edit.paste").into()]),
+        ));
+        let (editor, cx) =
+            app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+        cx.simulate_accessibility_activation();
+        cx.update(|w, a| {
+            w.draw(a).clear(a);
+            let ribbon = editor.read(a).ribbon.clone();
+            let tree = w.debug_a11y_tree_json().unwrap();
+            // Release accessibility dumps include labels but omit GPUI element IDs.
+            assert!(tree.contains("Home") && tree.contains("View"), "{tree}");
+            assert!(
+                !tree.contains("TabPanel") && !tree.contains("Bold"),
+                "{tree}"
+            );
+            assert_eq!(
+                ribbon.read(a).layout_error(),
+                Some(&LayoutError::UnsupportedPlacement("options".into()))
+            );
+            for id in ["options", "action", "bold.primary"] {
+                assert!(!Ribbon::focus_placement(&ribbon, id.into(), w, a));
+                assert!(!Ribbon::activate_placement(&ribbon, id.into(), w, a));
+            }
+            ribbon.update(a, |r, cx| {
+                r.select_tab("tab.view".into(), w, cx).unwrap();
+                assert!(r.layout_error().is_none());
+                r.set_minimized(true, w, cx);
+                assert!(!r.open_temporary_body("tab.home".into(), w, cx));
+                assert!(!r.is_temporary_body_open());
+                r.set_minimized(false, w, cx);
+                r.apply(
+                    [Update::Visible(Target::Placement("options".into()), false)],
+                    w,
+                    cx,
+                )
+                .unwrap();
+                assert!(r.layout_error().is_none());
+            });
+            w.draw(a).clear(a);
+            let restored = w.debug_a11y_tree_json().unwrap();
+            assert!(restored.contains("TabPanel") && restored.contains("Bold"));
+            assert!(!Ribbon::activate_placement(&ribbon, "action".into(), w, a));
+            assert!(editor.read(a).clicks.is_empty());
+            assert!(Ribbon::activate_placement(
+                &ribbon,
+                "bold.primary".into(),
+                w,
+                a
+            ));
+            assert_eq!(editor.read(a).clicks.len(), 1);
+        });
+    }
+}
+
+#[test]
 fn scroll_names_and_availability_follow_each_visible_row() {
     use gpui::{px, size};
     use ribbonkit_gpui::ScrollAction::*;
@@ -953,7 +1019,8 @@ fn replacement_and_suspension_cancel_a_pending_activation() {
             ribbon.update(app, |r, cx| {
                 if replace {
                     let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
-                    draft.tabs[0].groups[0].items[0].command = "edit.paste".into();
+                    draft.tabs[0].groups[0].items[0].control =
+                        ribbonkit_core::Control::Button("edit.paste".into());
                     r.replace_definition(draft.build().unwrap(), window, cx);
                 } else {
                     r.set_suspended(true, window, cx);

@@ -10,6 +10,8 @@ Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](c
 
 Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths.
 
+Use `Placement::new` for existing buttons. [M4-B](docs/m4.md#m4-b-results) adds `Placement::drop_down` and `Placement::split` to the portable model. The [menu examples](crates/ribbonkit-core/tests/menus.rs) cover shared commands, nested rows and independent arrow availability. These presentations are for core use while rendering is in development. A visible unsupported placement leaves the GPUI tab strip available and reports its ID through `Ribbon::layout_error()`. The ordinary showcase still uses the M3 presentations.
+
 ## Measure a fixed ribbon
 
 `Group::new` uses `GroupLayout::Row` for a horizontal row. Set `group.layout = GroupLayout::Columns` to give each Large command a separate column and stack consecutive Medium and Small commands in authored order. Each stack holds up to three visible commands. Compact also wraps when the next item would exceed the available height.

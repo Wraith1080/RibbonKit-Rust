@@ -512,7 +512,8 @@ fn localized_names_and_truncated_labels_preserve_identity_and_focus_until_rebind
             let sibling_label = &sibling.read(cx).view.nodes[&key];
             assert_ne!(sibling_label.id, id);
             assert_eq!(sibling_label.name.as_ref(), "Bold");
-            definition.tabs[0].groups[0].items[0].command = "edit".into();
+            definition.tabs[0].groups[0].items[0].control =
+                ribbonkit_core::Control::Button("edit".into());
             r.replace_definition(definition.build().unwrap(), w, cx);
             assert_eq!(r.view.nodes[&key].id, id);
             assert_ne!(r.view.nodes[&key].element, provider);
@@ -1112,7 +1113,8 @@ fn stale_routes_and_rapid_pointer_edges_do_not_cross_generations() {
                     }
                     _ => {
                         let mut replacement = draft();
-                        replacement.tabs[0].groups[0].items[0].command = "edit".into();
+                        replacement.tabs[0].groups[0].items[0].control =
+                            ribbonkit_core::Control::Button("edit".into());
                         r.replace_definition(replacement.build().unwrap(), w, cx);
                     }
                 }

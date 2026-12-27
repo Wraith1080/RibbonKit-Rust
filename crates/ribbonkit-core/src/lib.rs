@@ -22,16 +22,21 @@
 
 mod definition;
 pub mod layout;
+mod menu;
 pub mod reduction;
 mod session;
 
 pub use definition::{
-    DefinitionError, DefinitionErrorKind, DefinitionErrors, Location, PlacementRef,
+    DefinitionError, DefinitionErrorKind, DefinitionErrors, Location, MenuPath, PlacementRef,
     ResolvedPlacement, RibbonDefinition,
 };
+pub use menu::{
+    Control, LogicalLength, MAX_MENU_DEPTH, Menu, MenuAction, MenuEntry, MenuRow, MenuSlot,
+    SplitLayout,
+};
 pub use session::{
-    Activation, CommandHost, DispatchOutcome, Input, NodeState, RibbonSession, SessionError,
-    Target, Update,
+    Activation, CommandHost, Dismissal, DispatchOutcome, Input, NodeState, RibbonSession,
+    SessionError, Target, Update,
 };
 
 use std::{fmt, sync::Arc};
@@ -71,6 +76,7 @@ id_type!(CommandId);
 id_type!(TabId);
 id_type!(GroupId);
 id_type!(PlacementId);
+id_type!(SectionId);
 
 /// The host supplies localized text. IDs and asset keys never depend on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,11 +155,13 @@ pub enum ReducedSizes {
     Two(ControlSize, ControlSize),
 }
 
-/// An occurrence owns its presentation and refers directly to a source command.
+/// An ordered occurrence owns its presentation, including any menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub id: PlacementId,
-    pub command: CommandId,
+    pub control: Control,
+    /// Structural divider before this occurrence, suppressed at the leading edge.
+    pub separator_before: bool,
     /// Full presentation, also used inside the group's flyout.
     pub size: ControlSize,
     pub reduced_sizes: ReducedSizes,
@@ -163,13 +171,54 @@ pub struct Placement {
 
 impl Placement {
     pub fn new(id: impl Into<PlacementId>, command: impl Into<CommandId>) -> Self {
+        Self::with_control(id, Control::Button(command.into()))
+    }
+
+    pub fn drop_down(id: impl Into<PlacementId>, label: impl Into<String>, menu: Menu) -> Self {
+        Self::with_control(
+            id,
+            Control::DropDown {
+                label: Label::new(label),
+                menu,
+            },
+        )
+    }
+
+    pub fn split(id: impl Into<PlacementId>, primary: impl Into<CommandId>, menu: Menu) -> Self {
+        Self::with_control(
+            id,
+            Control::Split {
+                primary: primary.into(),
+                layout: SplitLayout::default(),
+                menu,
+            },
+        )
+    }
+
+    pub fn with_control(id: impl Into<PlacementId>, control: Control) -> Self {
         Self {
             id: id.into(),
-            command: command.into(),
+            control,
+            separator_before: false,
             size: ControlSize::Large,
             reduced_sizes: ReducedSizes::Keep,
             icon: None,
             large_icon: None,
+        }
+    }
+
+    /// The primary source. Opening a menu never invokes this command.
+    pub fn command_id(&self) -> Option<&CommandId> {
+        match &self.control {
+            Control::Button(id) | Control::Split { primary: id, .. } => Some(id),
+            Control::DropDown { .. } => None,
+        }
+    }
+
+    pub fn menu(&self) -> Option<&Menu> {
+        match &self.control {
+            Control::Button(_) => None,
+            Control::DropDown { menu, .. } | Control::Split { menu, .. } => Some(menu),
         }
     }
 

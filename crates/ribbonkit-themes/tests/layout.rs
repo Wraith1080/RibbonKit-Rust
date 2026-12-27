@@ -102,6 +102,41 @@ fn session(sizes: &[ControlSize]) -> RibbonSession {
     RibbonSession::new(draft(sizes).build().unwrap())
 }
 
+#[test]
+fn unsupported_presentations_are_reported_only_when_visible_in_both_plans() {
+    use ribbonkit_core::Menu;
+    let metrics = metrics(Density::Compact);
+    let mut divided = Placement::new("extra", "edit");
+    divided.separator_before = true;
+    for item in [
+        Placement::drop_down("extra", "Options", Menu::default()),
+        Placement::split("extra", "edit", Menu::default()),
+        divided,
+    ] {
+        let mut draft = draft(&[Large]);
+        draft.tabs[0].groups[0].items.push(item);
+        let mut session = RibbonSession::new(draft.build().unwrap());
+        let mut host = Fixture::default();
+        let error = LayoutError::UnsupportedPlacement("extra".into());
+        assert_eq!(metrics.layout(&session, &mut host).unwrap_err(), error);
+        assert_eq!(
+            metrics.measure_classic(&session, &mut host).err(),
+            Some(error)
+        );
+        assert!(!host.measured.contains(&Target::Placement("extra".into())));
+        session
+            .apply([Update::Visible(Target::Placement("extra".into()), false)])
+            .unwrap();
+        assert_eq!(
+            metrics.layout(&session, &mut host).unwrap().groups[0]
+                .items
+                .len(),
+            1
+        );
+        assert!(metrics.measure_classic(&session, &mut host).is_ok());
+    }
+}
+
 fn layout(m: &Metrics, session: &RibbonSession) -> RibbonLayout {
     m.layout(session, &mut Fixture::default()).unwrap()
 }

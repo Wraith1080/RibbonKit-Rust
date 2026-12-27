@@ -256,7 +256,7 @@ impl Route {
             }
         });
         if let Ok(Some((activation, sink, body))) = delivery {
-            let dismiss = activation.is_launcher || activation.checked.is_none();
+            let dismiss = activation.dismissal == ribbonkit_core::Dismissal::CloseAncestors;
             sink(activation, window, cx);
             if dismiss && (body.is_some() || self.surface.is_some()) {
                 let _ = self.ribbon.update(cx, |r, cx| {

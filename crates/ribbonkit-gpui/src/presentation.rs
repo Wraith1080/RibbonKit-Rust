@@ -6,7 +6,7 @@ use ribbonkit_core::{
 };
 use ribbonkit_themes::{
     Font, Size,
-    layout::{Measure, RibbonLayout, TextRequest, TextRole},
+    layout::{LayoutError, Measure, RibbonLayout, TextRequest, TextRole},
 };
 use std::collections::HashMap;
 
@@ -97,6 +97,7 @@ impl TextCache {
 
 pub(super) struct Presentation {
     pub layout: RibbonLayout,
+    pub error: Option<LayoutError>,
     pub inline: Option<Box<Inline>>,
     pub scale: f32,
     pub nodes: HashMap<Target, Node>,
@@ -129,22 +130,31 @@ impl Presentation {
                     .iter()
                     .any(|group| group.reduction != GroupReduction::Fixed)
             });
-        let (layout, inline) = if adaptive {
-            let plan = metrics
-                .measure_classic(session, &mut measurer)
-                .expect("finite GPUI text extents");
-            let (layout, inline) = Inline::new(plan, &mut measurer.nodes);
-            (layout, Some(Box::new(inline)))
+        let measured = if adaptive {
+            metrics.measure_classic(session, &mut measurer).map(|plan| {
+                let (layout, inline) = Inline::new(plan, &mut measurer.nodes);
+                (layout, Some(Box::new(inline)))
+            })
         } else {
-            (
-                metrics
-                    .layout(session, &mut measurer)
-                    .expect("finite GPUI text extents"),
-                None,
-            )
+            metrics
+                .layout(session, &mut measurer)
+                .map(|layout| (layout, None))
+        };
+        let (layout, inline, error) = match measured {
+            Ok((layout, inline)) => (layout, inline, None),
+            Err(error) => {
+                // Discard the partial body, including any earlier command nodes.
+                // Keep the strip usable so the host can switch to a supported tab.
+                measurer.nodes.clear();
+                let headers = metrics
+                    .layout_headers(session, &mut measurer)
+                    .unwrap_or_default();
+                (headers, None, Some(error))
+            }
         };
         let panel = session
             .selected_tab()
+            .filter(|_| error.is_none())
             .map(|tab| options.ids.node("panel", tab.as_str()));
         let mut order = Vec::new();
         order.extend(layout.headers.iter().map(|h| Target::Tab(h.id.clone())));
@@ -164,11 +174,7 @@ impl Presentation {
                 // Launchers have names but no text measurement.
                 if !measurer.nodes.contains_key(&target) {
                     let route = session.definition().resolve(id).unwrap();
-                    let label = match route.placement {
-                        PlacementRef::Item(_) => &route.command.unwrap().label,
-                        PlacementRef::Launcher(launcher) => &launcher.label,
-                    };
-                    measurer.insert(&target, label);
+                    measurer.insert(&target, route.label);
                 }
                 order.push(target);
             }
@@ -179,6 +185,7 @@ impl Presentation {
         }
         Self {
             layout,
+            error,
             inline,
             scale: window.scale_factor(),
             nodes: measurer.nodes,
@@ -205,8 +212,10 @@ impl Measurer<'_> {
         let id = match target {
             Target::Placement(id) => {
                 let route = self.session.definition().resolve(id).unwrap();
-                if let PlacementRef::Item(item) = route.placement {
-                    source = Target::Command(item.command.clone());
+                if let PlacementRef::Item(_) = route.placement
+                    && let Some(command) = route.command
+                {
+                    source = Target::Command(command.id.clone());
                 }
                 binding = route
                     .command
@@ -274,8 +283,12 @@ impl Measure for Measurer<'_> {
         // Called once per visible occurrence and size, even for icon-only Small.
         let key = Target::Placement(item.id.clone());
         if !self.nodes.contains_key(&key) {
-            let command = self.session.definition().command(&item.command).unwrap();
-            self.insert(&key, &command.label);
+            let route = self
+                .session
+                .definition()
+                .resolve(&item.id)
+                .expect("validated placement");
+            self.insert(&key, route.label);
         }
         let node = self.nodes.get_mut(&key).unwrap();
         let icon = self.icons.resolve(item, size).cloned();

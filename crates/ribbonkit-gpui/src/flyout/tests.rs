@@ -113,7 +113,8 @@ fn host_writes_inside_delivery_cannot_close_a_new_opening_or_replay_a_release() 
                                 }
                                 Change::Rebind => {
                                     let mut def = draft();
-                                    def.tabs[0].groups[0].items[0].command = "other".into();
+                                    def.tabs[0].groups[0].items[0].control =
+                                        ribbonkit_core::Control::Button("other".into());
                                     r.replace_definition(def.build().unwrap(), w, cx);
                                 }
                                 Change::Select => {

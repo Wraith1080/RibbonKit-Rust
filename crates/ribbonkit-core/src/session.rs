@@ -1,8 +1,8 @@
 //! Per-window state and synchronous input routing. No UI handles or application
 //! bindings are retained by the model.
 use crate::{
-    CommandId, CommandKind, GroupId, PlacementId, PlacementRef, ResolvedPlacement,
-    RibbonDefinition, TabId,
+    CommandId, CommandKind, GroupId, Menu, MenuAction, PlacementId, PlacementRef,
+    ResolvedPlacement, RibbonDefinition, TabId,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -59,6 +59,8 @@ pub enum Input {
 pub enum SessionError {
     Unknown(Target),
     NotToggle(CommandId),
+    /// A dropdown or branch can be expanded but has no primary action.
+    NotActivatable(PlacementId),
     /// The placement belongs to a different tab than the current selection.
     InactiveTab(TabId),
     /// The requested target is hidden, directly or through its route.
@@ -72,6 +74,7 @@ impl fmt::Display for SessionError {
         match self {
             Self::Unknown(target) => write!(f, "unknown ribbon target {target:?}"),
             Self::NotToggle(id) => write!(f, "command {id} is not a toggle"),
+            Self::NotActivatable(id) => write!(f, "placement {id} has no primary action"),
             Self::InactiveTab(id) => write!(f, "tab {id} is not selected"),
             Self::Hidden(target) => write!(f, "hidden ribbon target {target:?}"),
             Self::Disabled(target) => write!(f, "disabled ribbon target {target:?}"),
@@ -89,6 +92,13 @@ pub struct DispatchOutcome {
     pub activation: Option<Activation>,
 }
 
+/// Apply to the original transient surfaces after delivery if still current.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dismissal {
+    CloseAncestors,
+    KeepOpen,
+}
+
 /// One accepted click. The new toggle value has already been committed.
 /// Consuming this value for delivery prevents accidental double dispatch.
 #[derive(Debug)]
@@ -98,6 +108,7 @@ pub struct Activation {
     pub group: GroupId,
     pub placement: PlacementId,
     pub is_launcher: bool,
+    pub dismissal: Dismissal,
     pub command: Option<CommandId>,
     pub checked: Option<bool>,
 }
@@ -213,11 +224,26 @@ impl RibbonSession {
             .ok_or_else(|| SessionError::Unknown(target.clone()))
     }
 
-    /// View-facing state, including ancestors and the source. An inactive tab
-    /// hides its items without discarding their check state.
+    /// Primary state for a split, opener state for a dropdown or branch.
+    /// An inactive tab hides its items without discarding their check state.
     pub fn placement_state(&self, id: &PlacementId) -> Result<NodeState, SessionError> {
         let route = self.route(id)?;
+        if route.command.is_none()
+            && let Some(menu) = route.placement.menu()
+        {
+            return Ok(self.expander(id, &route, menu));
+        }
         Ok(self.effective_state(id, &route))
+    }
+
+    /// Enabled when this menu can open, even if every visible command is
+    /// disabled. Non-menu occurrences return None. This never changes selection.
+    pub fn menu_state(&self, id: &PlacementId) -> Result<Option<NodeState>, SessionError> {
+        let route = self.route(id)?;
+        Ok(route
+            .placement
+            .menu()
+            .map(|menu| self.expander(id, &route, menu)))
     }
 
     /// Validate and stage only the touched nodes. Last write wins for each field.
@@ -285,16 +311,26 @@ impl RibbonSession {
             }
             Input::Activate(id) => {
                 let route = self.route(&id)?;
+                let is_launcher = matches!(route.placement, PlacementRef::Launcher(_));
+                if !is_launcher && route.command.is_none() {
+                    return Err(SessionError::NotActivatable(id));
+                }
                 if self.selected_tab() != Some(&route.tab.id) {
                     return Err(SessionError::InactiveTab(route.tab.id.clone()));
                 }
                 let state = self.effective_state(&id, &route);
                 check_input(Target::Placement(id.clone()), state)?;
+                let toggle = route.command.is_some_and(|c| c.kind == CommandKind::Toggle);
                 let activation = Activation {
                     tab: route.tab.id.clone(),
                     group: route.group.id.clone(),
                     placement: id,
-                    is_launcher: matches!(route.placement, PlacementRef::Launcher(_)),
+                    is_launcher,
+                    dismissal: if toggle {
+                        Dismissal::KeepOpen
+                    } else {
+                        Dismissal::CloseAncestors
+                    },
                     command: route.command.map(|command| command.id.clone()),
                     checked: state.checked.map(|value| !value),
                 };
@@ -305,7 +341,7 @@ impl RibbonSession {
                     self.set_state(target, local, command_defaults(CommandKind::Toggle));
                 }
                 Ok(DispatchOutcome {
-                    changed: activation.checked.is_some(),
+                    changed: toggle,
                     activation: Some(activation),
                 })
             }
@@ -348,7 +384,7 @@ impl RibbonSession {
             .ok_or_else(|| SessionError::Unknown(Target::Placement(id.clone())))
     }
 
-    fn effective_state(&self, id: &PlacementId, route: &ResolvedPlacement<'_>) -> NodeState {
+    fn gates(&self, id: &PlacementId, route: &ResolvedPlacement<'_>) -> NodeState {
         let mut state = self
             .overrides
             .get(&Target::Placement(id.clone()))
@@ -363,6 +399,50 @@ impl RibbonSession {
                 state.restrict(*flags);
             }
         }
+        for parent in route.menu_ancestors() {
+            if let Some(flags) = self.overrides.get(&Target::Placement(parent.clone())) {
+                state.restrict(*flags);
+            }
+        }
+        // Hiding the primary source hides the split. Disabling the source
+        // affects only the primary, never the arrow or its descendants.
+        if let Some(primary) = route.menu_root.and_then(|root| root.command_id()) {
+            state.visible &= self.source_visible(primary);
+        }
+        state
+    }
+
+    fn source_visible(&self, id: &CommandId) -> bool {
+        self.overrides
+            .get(&Target::Command(id.clone()))
+            .is_none_or(|s| s.visible)
+    }
+
+    fn expander(&self, id: &PlacementId, route: &ResolvedPlacement<'_>, menu: &Menu) -> NodeState {
+        let mut state = self.gates(id, route);
+        if let Some(primary) = route.command {
+            state.visible &= self.source_visible(&primary.id);
+        }
+        state.enabled &= self.has_visible_content(menu);
+        state
+    }
+
+    // Ancestor restrictions were checked once above. Only local visibility
+    // matters here. A section, separator or empty branch cannot fill a menu.
+    fn has_visible_content(&self, menu: &Menu) -> bool {
+        menu.rows().any(|row| {
+            self.overrides
+                .get(&Target::Placement(row.id.clone()))
+                .is_none_or(|s| s.visible)
+                && match &row.action {
+                    MenuAction::Command { command, .. } => self.source_visible(command),
+                    MenuAction::Branch { menu, .. } => self.has_visible_content(menu),
+                }
+        })
+    }
+
+    fn effective_state(&self, id: &PlacementId, route: &ResolvedPlacement<'_>) -> NodeState {
+        let mut state = self.gates(id, route);
         if let Some(command) = route.command {
             let source = self
                 .overrides
@@ -408,7 +488,7 @@ fn command_defaults(kind: CommandKind) -> NodeState {
 
 fn placement_defaults(placement: PlacementRef<'_>) -> NodeState {
     match placement {
-        PlacementRef::Item(_) => NodeState::ORDINARY,
+        PlacementRef::Item(_) | PlacementRef::MenuRow(_) => NodeState::ORDINARY,
         PlacementRef::Launcher(launcher) => NodeState {
             visible: launcher.visible,
             ..NodeState::ORDINARY

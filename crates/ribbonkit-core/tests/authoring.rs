@@ -1,7 +1,7 @@
 //! A consumer has only the public API and no UI runtime.
 use ribbonkit_core::{
-    Command, CommandKind, ControlSize, DefinitionErrorKind as Error, Group, Location, Placement,
-    PlacementRef, RibbonDefinition, RibbonDraft, Tab,
+    Command, CommandKind, Control, ControlSize, DefinitionErrorKind as Error, Group, Location,
+    Placement, PlacementRef, RibbonDefinition, RibbonDraft, Tab,
 };
 use std::ptr;
 
@@ -198,11 +198,11 @@ fn diagnostics_follow_catalog_then_tree_order_even_for_hidden_launchers() {
     let mut draft = editor();
     draft.commands[0].label.fallback = "  ".into();
     let font = &mut draft.tabs[0].groups[0];
-    font.items[0].command = "group.font".into();
+    font.items[0].control = Control::Button("group.font".into());
     let launcher = font.launcher.as_mut().unwrap();
     launcher.id = "bold.primary".into();
     launcher.command = Some("format.bold".into());
-    draft.tabs[0].groups[1].items[0].command = " invalid".into();
+    draft.tabs[0].groups[1].items[0].control = Control::Button(" invalid".into());
     draft.tabs[1].label.fallback.clear();
 
     let errors = draft.validate().unwrap_err();

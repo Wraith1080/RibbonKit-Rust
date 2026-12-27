@@ -298,7 +298,7 @@ impl Metrics {
         host: &mut impl Measure,
         allow_collapse: bool,
     ) -> Result<MeasuredClassic, LayoutError> {
-        let mut base = self.headers(session, host)?;
+        let mut base = self.layout_headers(session, host)?;
         let mut probes = Vec::new();
         let mut height: f32 = 0.;
         for group in visible_groups(session) {
@@ -388,13 +388,7 @@ impl Metrics {
                     .find(|b| b.size == size)
                 {
                     Some(previous) => previous,
-                    None => {
-                        let command = session
-                            .definition()
-                            .command(&item.command)
-                            .expect("validated command");
-                        self.measure_button(item, size, &command.label, full.limit, host)?
-                    }
+                    None => self.measure_button(item, size, session, full.limit, host)?,
                 };
                 buttons.push(measured);
             }

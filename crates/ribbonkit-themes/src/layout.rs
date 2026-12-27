@@ -10,8 +10,8 @@ pub use classic::{
 
 use crate::{ControlSize, Font, Insets, Metrics, Rect, Size};
 use ribbonkit_core::{
-    Group, GroupId, GroupLayout, Label, Placement, PlacementId, RibbonSession, TabId, Target,
-    layout::columns,
+    Control, Group, GroupId, GroupLayout, Label, Placement, PlacementId, RibbonSession, TabId,
+    Target, layout::columns,
 };
 use std::fmt;
 
@@ -96,6 +96,8 @@ impl TextRequest<'_> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutError {
     InvalidTextSize(Target),
+    /// The selected tab contains a visible presentation without geometry yet.
+    UnsupportedPlacement(PlacementId),
     Overflow,
 }
 
@@ -103,6 +105,7 @@ impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidTextSize(target) => write!(f, "invalid text measurement for {target:?}"),
+            Self::UnsupportedPlacement(id) => write!(f, "unsupported ribbon presentation for {id}"),
             Self::Overflow => write!(f, "ribbon exceeds the logical coordinate range"),
         }
     }
@@ -191,7 +194,7 @@ impl Metrics {
         session: &RibbonSession,
         host: &mut impl Measure,
     ) -> Result<RibbonLayout, LayoutError> {
-        let mut plan = self.headers(session, host)?;
+        let mut plan = self.layout_headers(session, host)?;
         if plan.headers.is_empty() {
             return Ok(plan);
         }
@@ -222,7 +225,8 @@ impl Metrics {
         Ok(plan)
     }
 
-    fn headers(
+    /// Measure just the tab strip, including when the body cannot be laid out.
+    pub fn layout_headers(
         &self,
         session: &RibbonSession,
         host: &mut impl Measure,
@@ -366,11 +370,7 @@ impl Metrics {
         let mut buttons = Vec::with_capacity(group.items.len());
         for item in &group.items {
             if visible(&item.id) {
-                let command = session
-                    .definition()
-                    .command(&item.command)
-                    .expect("validated command");
-                buttons.push(self.measure_button(item, item.size, &command.label, limit, host)?);
+                buttons.push(self.measure_button(item, item.size, session, limit, host)?);
             }
         }
         self.compose(group, launcher, band, limit, buttons)
@@ -427,10 +427,21 @@ impl Metrics {
         &self,
         item: &'a Placement,
         size: ControlSize,
-        label: &Label,
+        session: &RibbonSession,
         limit: Option<f32>,
         host: &mut impl Measure,
     ) -> Result<MeasuredButton<'a>, LayoutError> {
+        // Never render the primary of an unsupported split as a plain button.
+        let label = match &item.control {
+            Control::Button(id) if !item.separator_before => {
+                &session
+                    .definition()
+                    .command(id)
+                    .expect("validated button")
+                    .label
+            }
+            _ => return Err(LayoutError::UnsupportedPlacement(item.id.clone())),
+        };
         let b = self.button;
         let large = size == ControlSize::Large;
         let has_icon = host.has_icon_for(item, size);

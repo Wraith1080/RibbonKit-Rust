@@ -8,7 +8,7 @@
 
 **[M3-I](m3.md#m3-i-verification) is committed at `be41655`.** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. The [matched Intel comparison](performance.md#m3-i-integration) is the M4 reference.
 
-**[M4-A](m4.md#m4-a-results) is ready for review.** The opt-in `--popup-proof` showcase exercises four overlapping surfaces and separate primary and arrow actions. The [M3-I executable](m4.md#before-the-first-build) is preserved. [M4-B](m4.md#m4-b) introduces the menu model after review. The plan covers single-line editing, Unicode selection and clipboard operations. IME is outside scope.
+**[M4-B](m4.md#m4-b-results) is ready for review.** Core now routes menu rows and split primaries by occurrence ID. [M4-A](m4.md#m4-a-results) is committed at `42c7eb8`. Its opt-in `--popup-proof` showcase remains separate from the ordinary ribbon. [M4-C](m4.md#m4-c) covers geometry and theme roles. Live dropdowns and splits follow in D and E. The [M3-I executable](m4.md#before-the-first-build) is preserved. IME remains outside scope.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

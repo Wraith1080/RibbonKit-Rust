@@ -149,7 +149,7 @@ impl Ribbon {
         if !self.is_minimized() || self.suspended || !self.handles.contains_key(&header) {
             return false;
         }
-        if self.select_tab(id.clone(), window, cx).is_err() {
+        if self.select_tab(id.clone(), window, cx).is_err() || self.view.panel.is_none() {
             return false;
         }
         if !self.is_temporary_body_open() {
@@ -281,7 +281,8 @@ impl Ribbon {
     // Called while rebuilding the focus set, before retaining any body handles.
     pub(super) fn retire_invalid_body(&mut self) {
         if self.minimize.temporary.as_ref().is_some_and(|t| {
-            self.session.selected_tab() != Some(&t.tab)
+            self.view.panel.is_none()
+                || self.session.selected_tab() != Some(&t.tab)
                 || !self
                     .session
                     .state(&Target::Tab(t.tab.clone()))
