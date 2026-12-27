@@ -54,6 +54,66 @@ pub struct FlyoutMetrics {
     pub shadow: Shadow,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitMetrics {
+    pub arrow_width: f32,
+    pub primary_min_width: f32,
+    pub vertical_gap: f32,
+    pub chevron: Size,
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuMetrics {
+    pub card: FlyoutMetrics,
+    pub row_min: Size,
+    pub row_padding: Insets,
+    pub row_radius: f32,
+    pub row_gap: f32,
+    pub heading_padding: Insets,
+    pub heading_gap: f32,
+    pub icon: f32,
+    pub rich_icon: f32,
+    pub icon_gap: f32,
+    pub help_gap: f32,
+    pub help_width: f32,
+    pub scrollbar: f32,
+    pub height_cap: Option<f32>,
+}
+
+/// Logical template sizes, independent of the field's current value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputMetrics {
+    pub width: f32,
+    pub label_margin: Insets,
+    pub min_height: f32,
+    pub padding: Insets,
+    pub radius: f32,
+    pub border: f32,
+    pub chevron: Size,
+    pub chevron_stroke: f32,
+    pub indicator: f32,
+    pub focus_outline: f32,
+    pub mixed_bar: Size,
+    pub radio_dot: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GalleryMetrics {
+    pub strip_height: f32,
+    pub strip_min_width: f32,
+    pub opener_width: f32,
+    pub repeat_arrows: bool,
+    pub tile_min_height: f32,
+    pub tile_border: f32,
+    pub tile_margin: f32,
+    pub tile_padding: Insets,
+    pub section_padding: Insets,
+    pub tile_radius: f32,
+    pub card: FlyoutMetrics,
+    pub height_cap: f32,
+}
+
 /// Density-specific constraints from the WPF groups and buttons templates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
@@ -93,6 +153,101 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    pub fn input(&self) -> InputMetrics {
+        let touch = self.density == Density::Touch;
+        InputMetrics {
+            width: 130.,
+            label_margin: Insets::new(2., 0., 6., 0.),
+            min_height: self.minimum_target().max(24.),
+            padding: if touch {
+                Insets::symmetric(8., 6.)
+            } else {
+                Insets::symmetric(7., 1.)
+            },
+            radius: self.control_radius,
+            border: 1.,
+            chevron: self.opener.chevron,
+            chevron_stroke: self.opener.chevron_stroke,
+            indicator: 14.,
+            focus_outline: 18.,
+            mixed_bar: Size::new(7., 2.),
+            radio_dot: 6.,
+        }
+    }
+
+    pub fn gallery(&self) -> GalleryMetrics {
+        let touch = self.density == Density::Touch;
+        GalleryMetrics {
+            strip_height: if touch { 60. } else { 54. },
+            strip_min_width: if touch { 184. } else { 0. },
+            opener_width: if touch { 44. } else { 17. },
+            repeat_arrows: !touch,
+            tile_min_height: 48.,
+            tile_border: 1.,
+            tile_margin: 1.,
+            tile_padding: Insets::symmetric(5., 3.),
+            tile_radius: self.control_radius,
+            section_padding: Insets::symmetric(0., 4.),
+            card: FlyoutMetrics {
+                padding: Insets::symmetric(5., 5.),
+                shadow_margin: Insets::new(4., 4., 4., 8.),
+                ..self.flyout
+            },
+            height_cap: 340.,
+        }
+    }
+
+    pub fn split(&self, size: ControlSize) -> SplitMetrics {
+        let touch = self.density == Density::Touch;
+        SplitMetrics {
+            arrow_width: self.minimum_target().max(15.),
+            primary_min_width: if !touch {
+                0.
+            } else if size == ControlSize::Large {
+                72.
+            } else {
+                56.
+            },
+            vertical_gap: 3.,
+            chevron: self.opener.chevron,
+            radius: self.control_radius,
+        }
+    }
+
+    pub fn menu(&self) -> MenuMetrics {
+        let touch = self.density == Density::Touch;
+        // Keep the symmetric inset chosen for the popup diagnostic.
+        let inset = self.flyout.padding.start;
+        MenuMetrics {
+            card: FlyoutMetrics {
+                padding: Insets::symmetric(inset, inset),
+                ..self.flyout
+            },
+            row_min: Size::new(200., self.minimum_target().max(32.)),
+            row_padding: Insets::symmetric(8., 4.),
+            row_radius: self.control_radius,
+            row_gap: 2.,
+            heading_padding: Insets::symmetric(8., 6.),
+            heading_gap: 2.,
+            icon: 16.,
+            rich_icon: 32.,
+            icon_gap: 8.,
+            help_gap: 2.,
+            help_width: 260.,
+            scrollbar: if touch { 16. } else { 12. },
+            height_cap: touch.then_some(340.),
+        }
+    }
+
+    pub(crate) fn divider(&self, tier: ribbonkit_core::GroupTier) -> Size {
+        use ribbonkit_core::GroupTier::*;
+        match tier {
+            Full | Collapsed => Size::new(9., 52.),
+            Intermediate => Size::new(7., 40.),
+            Smallest => Size::new(5., 28.),
+        }
+    }
+
     pub(super) fn resolve(density: Density) -> Self {
         let (horizontal, top, bottom, chrome_margin, launcher_width) = match density {
             Density::Compact => (12.0, 7.0, 9.0, 1.0, 18.0),

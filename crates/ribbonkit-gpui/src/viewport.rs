@@ -365,7 +365,7 @@ struct Viewport {
 // A fitted root and an ordinary GPUI child can reach the same pixel by
 // different floating-point additions. Only a change in painted bounds
 // invalidates the marker and incoming content endpoints.
-fn strip_edges(bounds: Bounds<Pixels>, scale: f32) -> [f32; 4] {
+pub(super) fn painted_edges(bounds: Bounds<Pixels>, scale: f32) -> [f32; 4] {
     [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
         .map(|edge| (f32::from(edge) * scale).round())
 }
@@ -402,8 +402,8 @@ impl Element for Viewport {
     ) -> Self::PrepaintState {
         if self.moving
             && self.strip
-            && strip_edges(self.scroll.0.borrow().bounds, window.scale_factor())
-                != strip_edges(bounds, window.scale_factor())
+            && painted_edges(self.scroll.0.borrow().bounds, window.scale_factor())
+                != painted_edges(bounds, window.scale_factor())
         {
             let _ = self.owner.update(cx, |r, _| r.transitions.reflow());
         }
@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn fractional_dpi_reflow_compares_painted_edges() {
         let edges = |x, width| {
-            strip_edges(
+            painted_edges(
                 Bounds::new(point(px(x), px(142.4)), size(px(width), px(32.))),
                 1.25,
             )

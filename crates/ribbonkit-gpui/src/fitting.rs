@@ -65,11 +65,12 @@ impl Inline {
     pub fn restore(
         &mut self,
         old: &Self,
+        scale: f32,
         layout: &mut RibbonLayout,
         nodes: &mut HashMap<Target, Node>,
     ) {
         if let Some((bounds, clip)) = old.allocation {
-            self.fit(bounds, clip, layout, nodes);
+            self.fit(bounds, clip, layout, nodes, scale);
             // Keep the allocation through multiple updates before the next
             // frame (for example, changing both locale and density).
             self.arranged = false;
@@ -94,9 +95,14 @@ impl Inline {
         clip: Bounds<Pixels>,
         layout: &mut RibbonLayout,
         nodes: &mut HashMap<Target, Node>,
+        scale: f32,
     ) -> bool {
         let old = self.allocation.replace((bounds, clip));
-        let moved = old.is_some_and(|previous| previous != (bounds, clip));
+        let edges = |rect| crate::viewport::painted_edges(rect, scale);
+        let moved = old.is_some_and(|(previous, mask)| {
+            (previous != bounds && edges(previous) != edges(bounds))
+                || (mask != clip && edges(mask) != edges(clip))
+        });
         if old.is_some_and(|(b, _)| b.size.width == bounds.size.width) {
             return moved;
         }
@@ -170,13 +176,7 @@ fn publish(
                     .get_mut(&Target::Placement(button.id.clone()))
                     .unwrap()
                     .select(size);
-                let mut item = button.clone();
-                item.outer = place(item.outer);
-                item.target = place(item.target);
-                item.chrome = place(item.chrome);
-                item.icon = item.icon.map(place);
-                item.label = item.label.map(place);
-                item
+                button.map_rects(place)
             })
             .collect();
         let launcher = content.launcher.clone().map(|mut launcher| {
@@ -281,7 +281,7 @@ impl Element for FittedRibbon {
                     // In a single plan nested prefixes with the same collapsed
                     // count therefore have exactly the same mounted children.
                     let before = inline.collapsed.len();
-                    if inline.fit(bounds, clip, &mut view.layout, &mut view.nodes) {
+                    if inline.fit(bounds, clip, &mut view.layout, &mut view.nodes, view.scale) {
                         if before != inline.collapsed.len() {
                             r.reconcile_focus(None, window, cx);
                             self.focused = r.focused_target(window);

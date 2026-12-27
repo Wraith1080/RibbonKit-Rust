@@ -140,6 +140,16 @@ impl Presentation {
                 .layout(session, &mut measurer)
                 .map(|layout| (layout, None))
         };
+        // Withhold new faces until their input and accessibility paths land.
+        let measured = measured.and_then(|(layout, inline)| {
+            if let Some(item) = layout.groups.iter().flat_map(|g| &g.items).find(|item| {
+                item.divider.is_some()
+                    || !matches!(item.parts, ribbonkit_themes::layout::ItemParts::Button)
+            }) {
+                return Err(LayoutError::UnsupportedPlacement(item.id.clone()));
+            }
+            Ok((layout, inline))
+        });
         let (layout, inline, error) = match measured {
             Ok((layout, inline)) => (layout, inline, None),
             Err(error) => {

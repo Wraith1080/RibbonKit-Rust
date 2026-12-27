@@ -803,6 +803,19 @@ $env:RIBBONKIT_TRACE_IDLE = '1'
 
 Use a fresh run name for another sample.
 
+## M4-C adaptive geometry
+
+On 27 December 2026 one ordinary release sweep of the [M4-C layout](m4.md#m4-c-results) ran on AC at 125% on Intel(R) Graphics 32.0.101.8804, hardware rendering. The release SHA-256 was `6B9AF2B0B7C24E03C43BDE3A4A7DAEF0658F087387DABFF527268640A173131F`.
+
+Across 373 visits to 63 widths, six fit choices and five reversals, all repeated widths selected identical layouts. The first collapse was at 444 logical pixels. The sweep recorded 748 viewport arrangements, zero projections, zero intrinsic requests and zero misses. It retained 31 cache entries and 22 handles. The observed root callback P95 was 17.76 ms in this one run. The paired performance comparison remains in M4-P.
+
+```powershell
+.\scripts\Use-Workspace.ps1
+.\scripts\Measure-Showcase.ps1 -Profile release -Workload adaptive-resize -ExpectedAdapter 'Intel(R) Graphics' -RunName m4c-widths-01
+```
+
+Use a new run name for another sample.
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

@@ -140,15 +140,28 @@ pub fn columns(
     height_limit: Option<f32>,
     items: impl IntoIterator<Item = (ControlSize, Size)>,
 ) -> impl Iterator<Item = Column> {
+    columns_with_breaks(
+        layout,
+        height_limit,
+        items.into_iter().map(|(kind, size)| (kind, size, false)),
+    )
+}
+
+/// As [`columns`], with an explicit break before a marked occurrence.
+pub fn columns_with_breaks(
+    layout: GroupLayout,
+    height_limit: Option<f32>,
+    items: impl IntoIterator<Item = (ControlSize, Size, bool)>,
+) -> impl Iterator<Item = Column> {
     let mut items = items.into_iter().peekable();
     let mut index = 0;
     std::iter::from_fn(move || {
-        let (kind, mut size) = items.next()?;
+        let (kind, mut size, _) = items.next()?;
         let first = index;
         index += 1;
         if layout == GroupLayout::Columns && kind != ControlSize::Large {
             while index - first < 3 {
-                let Some(&(next, outer)) = items.peek() else {
+                let Some(&(next, outer, false)) = items.peek() else {
                     break;
                 };
                 if next == ControlSize::Large

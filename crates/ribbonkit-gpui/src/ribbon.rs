@@ -349,7 +349,7 @@ impl Ribbon {
         if let Some(old) = &self.view.inline
             && let Some(new) = &mut view.inline
         {
-            new.restore(old, &mut view.layout, &mut view.nodes);
+            new.restore(old, view.scale, &mut view.layout, &mut view.nodes);
         }
         std::mem::replace(&mut self.view, view)
     }

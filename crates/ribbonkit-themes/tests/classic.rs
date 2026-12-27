@@ -66,6 +66,7 @@ impl Measure for Host {
             }
             TextRole::Command(Large) => Size::new(60., request.line_limit(16.) as f32 * 16.),
             TextRole::Command(_) => self.inline,
+            _ => panic!("unexpected menu or field measurement"),
         }
     }
 

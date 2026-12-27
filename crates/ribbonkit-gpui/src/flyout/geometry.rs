@@ -16,39 +16,37 @@ pub(super) fn place(
     m: FlyoutMetrics,
     rtl: bool,
 ) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-    let anchor = anchor.intersect(&Bounds::new(Default::default(), client));
-    if anchor.size.width <= px(0.) || anchor.size.height <= px(0.) {
-        return None;
-    }
-    let margin = m.shadow_margin;
-    let (left, right) = if rtl {
-        (margin.end, margin.start)
-    } else {
-        (margin.start, margin.end)
+    use ribbonkit_themes::{
+        Direction,
+        layout::{PopupAnchor, PopupKind},
     };
-    let left = px(left);
-    let right = client.width - px(right);
-    let top = px(margin.top);
-    let bottom = client.height - px(margin.bottom);
+    let limits = PopupAnchor {
+        anchor: Rect::new(
+            anchor.left().into(),
+            anchor.top().into(),
+            anchor.size.width.into(),
+            anchor.size.height.into(),
+        ),
+        client: Rect::new(0., 0., client.width.into(), client.height.into()),
+        direction: if rtl { Direction::Rtl } else { Direction::Ltr },
+        kind: PopupKind::Below,
+    };
     let natural = natural_size(full, m);
-    let width = natural.width.min(right - left);
-    let above = anchor.top() - top;
-    let below = bottom - anchor.bottom();
-    let flip = below < natural.height && above > below;
-    let height = natural.height.min(above.max(below));
-    if width <= natural.width - px(full.width) || height <= natural.height - px(full.height) {
+    let placed = limits.place(
+        ribbonkit_themes::Size::new(natural.width.into(), natural.height.into()),
+        m.shadow_margin,
+    )?;
+    let bounds = |r: Rect| {
+        Bounds::new(
+            point(px(r.start), px(r.top)),
+            size(px(r.width), px(r.height)),
+        )
+    };
+    let card = bounds(placed.card);
+    if card.size.width <= natural.width - px(full.width)
+        || card.size.height <= natural.height - px(full.height)
+    {
         return None;
     }
-    let x = if rtl {
-        anchor.right() - width
-    } else {
-        anchor.left()
-    };
-    let y = if flip {
-        anchor.top() - height
-    } else {
-        anchor.bottom()
-    };
-    let origin = point(x.max(left).min(right - width), y);
-    Some((anchor, Bounds::new(origin, size(width, height))))
+    Some((bounds(placed.anchor), card))
 }

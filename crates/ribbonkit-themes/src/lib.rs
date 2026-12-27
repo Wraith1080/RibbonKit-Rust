@@ -20,8 +20,14 @@ mod colors;
 pub mod layout;
 mod metrics;
 
-pub use colors::{ButtonLayers, ButtonState, ClassicColors, Colors, Rgb};
-pub use metrics::{ButtonMetrics, FlyoutMetrics, Font, Metrics, OpenerMetrics, Shadow};
+pub use colors::{
+    ButtonLayers, ButtonState, ClassicColors, Colors, InputColors, MenuColors, Rgb, SplitLayers,
+    SplitPart, SplitState,
+};
+pub use metrics::{
+    ButtonMetrics, FlyoutMetrics, Font, GalleryMetrics, InputMetrics, MenuMetrics, Metrics,
+    OpenerMetrics, Shadow, SplitMetrics,
+};
 pub use ribbonkit_core::layout::{Direction, Insets, Rect, Size};
 pub use ribbonkit_core::{ControlSize, Density};
 
@@ -47,9 +53,11 @@ impl Office2024 {
     #[must_use]
     pub fn resolve(self) -> Theme {
         let colors = Colors::resolve(self);
+        let classic = ClassicColors::resolve(self.mode, colors);
         Theme {
+            menu: MenuColors::resolve(self.mode, colors, classic),
             colors,
-            classic: ClassicColors::resolve(self.mode, colors),
+            classic,
             metrics: Metrics::resolve(self.density),
         }
     }
@@ -58,12 +66,31 @@ impl Office2024 {
 /// An immutable snapshot. No host, renderer or global theme state is required.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    menu: MenuColors,
     colors: Colors,
     classic: ClassicColors,
     metrics: Metrics,
 }
 
 impl Theme {
+    pub fn input_colors(&self) -> InputColors {
+        let c = self.colors;
+        InputColors {
+            surface: c.control_surface,
+            border: self.classic.flyout_border,
+            hover_border: c.secondary_text,
+            focus_border: c.accent,
+            selection: c.accent,
+            selection_opacity: 0.35,
+            caret: c.primary_text,
+            gallery_hover_border: c.group_separator,
+        }
+    }
+
+    pub fn menu_colors(&self) -> &MenuColors {
+        &self.menu
+    }
+
     pub fn colors(&self) -> &Colors {
         &self.colors
     }

@@ -3,15 +3,19 @@
 //! variants and [MeasuredClassic::arrange] to fit them without a shaper.
 
 mod classic;
+mod menu;
+mod popup;
 pub use classic::{
     ClassicLayout, FlyoutBox, GroupFace, GroupVariant, GroupVariants, MeasuredClassic, OpenerBox,
     PlacedGroup,
 };
+pub use menu::{MenuLayout, MenuLine, MenuLineKind};
+pub use popup::{PopupAnchor, PopupKind, PopupPlacement};
 
 use crate::{ControlSize, Font, Insets, Metrics, Rect, Size};
 use ribbonkit_core::{
-    Control, Group, GroupId, GroupLayout, Label, Placement, PlacementId, RibbonSession, TabId,
-    Target, layout::columns,
+    Control, Group, GroupId, GroupLayout, GroupTier, Label, Placement, PlacementId, RibbonSession,
+    SplitLayout, TabId, Target, layout::columns_with_breaks,
 };
 use std::fmt;
 
@@ -19,6 +23,11 @@ use std::fmt;
 /// For a wrapped label return the extent of the final, ellipsized lines.
 /// Keep the full localized name separately for accessibility.
 pub trait Measure {
+    /// Menu assets are independent of the owning ribbon button.
+    fn has_menu_icon(&mut self, _key: &str) -> bool {
+        false
+    }
+
     fn text(&mut self, request: TextRequest<'_>) -> Size;
 
     /// True if the host resolved a usable icon, including Large's normal fallback.
@@ -56,6 +65,12 @@ pub enum TextRole {
     Caption,
     Command(ControlSize),
     Opener,
+    MenuHeading,
+    Section,
+    MenuTitle,
+    RichTitle,
+    Help,
+    FieldLabel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,8 +188,11 @@ pub struct LauncherBox {
     pub target: Rect,
 }
 
+/// Existing readers can keep using the ButtonBox name.
+pub type ButtonBox = ItemBox;
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct ButtonBox {
+pub struct ItemBox {
     pub id: PlacementId,
     pub column: usize,
     pub outer: Rect,
@@ -183,6 +201,74 @@ pub struct ButtonBox {
     pub icon: Option<Rect>,
     /// Allocated label box. Small with an icon has no visible text.
     pub label: Option<Rect>,
+    pub parts: ItemParts,
+    /// Non-interactive line before the first item in a new column.
+    pub divider: Option<Rect>,
+}
+
+/// A dropdown has one hit target (the entire button).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub enum ItemParts {
+    #[default]
+    Button,
+    DropDown {
+        chevron: Rect,
+    },
+    Split {
+        layout: SplitLayout,
+        primary: Rect,
+        arrow: Rect,
+        chevron: Rect,
+    },
+}
+
+impl ItemBox {
+    pub fn new(id: PlacementId, column: usize, outer: Rect, target: Rect, chrome: Rect) -> Self {
+        Self {
+            id,
+            column,
+            outer,
+            target,
+            chrome,
+            icon: None,
+            label: None,
+            parts: ItemParts::Button,
+            divider: None,
+        }
+    }
+
+    /// Apply the same group translation or mirror to all regions.
+    pub fn map_rects(&self, map: impl Fn(Rect) -> Rect) -> Self {
+        let parts = match self.parts {
+            ItemParts::Button => ItemParts::Button,
+            ItemParts::DropDown { chevron } => ItemParts::DropDown {
+                chevron: map(chevron),
+            },
+            ItemParts::Split {
+                layout,
+                primary,
+                arrow,
+                chevron,
+            } => ItemParts::Split {
+                layout,
+                primary: map(primary),
+                arrow: map(arrow),
+                chevron: map(chevron),
+            },
+        };
+        Self {
+            id: self.id.clone(),
+            column: self.column,
+            outer: map(self.outer),
+            target: map(self.target),
+            chrome: map(self.chrome),
+            icon: self.icon.map(&map),
+            label: self.label.map(&map),
+            divider: self.divider.map(&map),
+            parts,
+        }
+    }
 }
 
 impl Metrics {
@@ -373,7 +459,7 @@ impl Metrics {
                 buttons.push(self.measure_button(item, item.size, session, limit, host)?);
             }
         }
-        self.compose(group, launcher, band, limit, buttons)
+        self.compose(group, launcher, band, limit, buttons, GroupTier::Full)
     }
 
     fn compose<'a>(
@@ -383,10 +469,15 @@ impl Metrics {
         band: Size,
         limit: Option<f32>,
         buttons: Vec<MeasuredButton<'a>>,
+        tier: GroupTier,
     ) -> Result<MeasuredGroup<'a>, LayoutError> {
         let mut block = Size::default();
         let mut stack_height: f32 = 0.;
+        let divider = self.divider(tier);
         for column in button_columns(group.layout, limit, &buttons) {
+            if column.items.start > 0 && buttons[column.items.start].item.separator_before {
+                block.width += divider.width;
+            }
             block.width += column.size.width;
             block.height = block.height.max(column.size.height);
             if buttons[column.items.start].size != ControlSize::Large {
@@ -410,6 +501,7 @@ impl Metrics {
             return Err(LayoutError::Overflow);
         }
         Ok(MeasuredGroup {
+            divider,
             group,
             launcher,
             buttons,
@@ -431,20 +523,25 @@ impl Metrics {
         limit: Option<f32>,
         host: &mut impl Measure,
     ) -> Result<MeasuredButton<'a>, LayoutError> {
-        // Never render the primary of an unsupported split as a plain button.
-        let label = match &item.control {
-            Control::Button(id) if !item.separator_before => {
-                &session
-                    .definition()
-                    .command(id)
-                    .expect("validated button")
-                    .label
-            }
-            _ => return Err(LayoutError::UnsupportedPlacement(item.id.clone())),
-        };
+        let label = session
+            .definition()
+            .resolve(&item.id)
+            .expect("validated placement")
+            .label;
         let b = self.button;
         let large = size == ControlSize::Large;
         let has_icon = host.has_icon_for(item, size);
+        let split = self.split(size);
+        let face = match &item.control {
+            Control::Button(_) => Face::Button,
+            Control::DropDown { .. } => Face::DropDown,
+            Control::Split {
+                layout: SplitLayout::Vertical,
+                ..
+            } if large && has_icon => Face::Vertical,
+            Control::Split { .. } => Face::Horizontal,
+            _ => return Err(LayoutError::UnsupportedPlacement(item.id.clone())),
+        };
         let icon_size = self.icon_size(size);
         let icon = if has_icon { icon_size } else { 0. };
         let icon_only = has_icon && size == ControlSize::Small;
@@ -462,8 +559,16 @@ impl Metrics {
         };
         let chrome = Insets::symmetric(self.chrome_margin, self.chrome_margin);
         let max_height = limit.map_or(f32::INFINITY, |h| (h - b.outer_margin.vertical()).max(0.));
+        let below = face == Face::Vertical || (face == Face::DropDown && large);
+        let reserve = if below {
+            split.vertical_gap + split.chevron.height
+        } else {
+            0.
+        };
         let wrap = large.then(|| {
-            let budget = (max_height - chrome.vertical() - padding.vertical() - icon - gap).max(0.);
+            let budget =
+                (max_height - chrome.vertical() - padding.vertical() - icon - gap - reserve)
+                    .max(0.);
             Size::new(
                 b.large_label_max.width,
                 budget.min(b.large_label_max.height),
@@ -497,9 +602,27 @@ impl Metrics {
             // Reserve only the height, never an empty horizontal icon slot.
             Size::new(icon + gap + label.width + end, icon_size.max(label.height))
         };
-        let mut target = self.button_size(size, content.padded(padding).padded(chrome));
+        let mut measured = content.padded(padding).padded(chrome);
+        measured.height += reserve;
+        match face {
+            Face::Horizontal => {
+                measured.width = measured.width.max(split.primary_min_width) + split.arrow_width
+            }
+            Face::DropDown => {
+                if !large {
+                    measured.width += split.arrow_width;
+                }
+                measured.width = measured
+                    .width
+                    .max(split.primary_min_width)
+                    .max(split.chevron.width + padding.horizontal());
+            }
+            Face::Vertical | Face::Button => {}
+        }
+        let mut target = self.button_size(size, measured);
         target.height = target.height.min(max_height);
         Ok(MeasuredButton {
+            face,
             item,
             size,
             outer: target.padded(b.outer_margin),
@@ -526,6 +649,7 @@ fn visible_groups(session: &RibbonSession) -> impl Iterator<Item = &Group> {
 }
 
 struct MeasuredGroup<'a> {
+    divider: Size,
     group: &'a Group,
     launcher: Option<&'a PlacementId>,
     buttons: Vec<MeasuredButton<'a>>,
@@ -538,8 +662,17 @@ struct MeasuredGroup<'a> {
     height: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Button,
+    DropDown,
+    Horizontal,
+    Vertical,
+}
+
 #[derive(Clone, Copy)]
 struct MeasuredButton<'a> {
+    face: Face,
     item: &'a Placement,
     size: ControlSize,
     outer: Size,
@@ -556,10 +689,12 @@ fn button_columns(
     limit: Option<f32>,
     buttons: &[MeasuredButton<'_>],
 ) -> impl Iterator<Item = ribbonkit_core::layout::Column> {
-    columns(
+    columns_with_breaks(
         layout,
         limit,
-        buttons.iter().map(|button| (button.size, button.outer)),
+        buttons
+            .iter()
+            .map(|button| (button.size, button.outer, button.item.separator_before)),
     )
 }
 
@@ -604,6 +739,16 @@ impl MeasuredGroup<'_> {
             // Center stacks independently of neighboring Large controls.
             // Short trailing stacks still start at the first stacked row.
             let first = &self.buttons[column.items.start];
+            let mut divider = (index > 0 && first.item.separator_before).then(|| {
+                let slot = Rect::new(x, bounds.top, self.divider.width, available);
+                x += self.divider.width;
+                let height = if m.minimum_target() > 0. {
+                    available
+                } else {
+                    self.divider.height.min(available)
+                };
+                slot.centered(Size::new(m.separator_width, (height - 8.).max(0.)))
+            });
             let height =
                 if self.group.layout == GroupLayout::Row || first.size == ControlSize::Large {
                     column.size.height
@@ -613,7 +758,9 @@ impl MeasuredGroup<'_> {
             let mut y = bounds.top + (available - height).max(0.) / 2.;
             for button in &self.buttons[column.items] {
                 let outer = Rect::new(x, y, column.size.width, button.outer.height);
-                items.push(button.arrange(m, index, outer));
+                let mut item = button.arrange(m, index, outer);
+                item.divider = divider.take();
+                items.push(item);
                 y += outer.height;
             }
             x += column.size.width;
@@ -630,7 +777,72 @@ impl MeasuredButton<'_> {
     fn arrange(&self, m: &Metrics, column: usize, outer: Rect) -> ButtonBox {
         let target = outer.inset(m.button.outer_margin);
         let chrome = target.inset(Insets::symmetric(m.chrome_margin, m.chrome_margin));
-        let content = chrome.inset(self.padding);
+        let mut content = chrome.inset(self.padding);
+        let split = m.split(self.size);
+        let mut button = ButtonBox::new(self.item.id.clone(), column, outer, target, chrome);
+        if self.face == Face::Vertical
+            || (self.face == Face::DropDown && self.size == ControlSize::Large)
+        {
+            let label = self.text.unwrap_or_default();
+            let below = label.height + split.vertical_gap + split.chevron.height;
+            let height = below + self.icon + self.gap;
+            let stack = content.centered(Size::new(content.width, height));
+            let lower = stack.inset(Insets::new(0., self.icon + self.gap, 0., 0.));
+            let chevron = lower
+                .inset(Insets::new(0., label.height + split.vertical_gap, 0., 0.))
+                .centered(split.chevron);
+            button.label = Some(
+                lower
+                    .inset(Insets::new(
+                        0.,
+                        0.,
+                        0.,
+                        split.vertical_gap + split.chevron.height,
+                    ))
+                    .centered(label),
+            );
+            if self.icon > 0. {
+                let mut icon = stack.centered(Size::new(self.icon, self.icon));
+                icon.top = stack.top;
+                button.icon = Some(icon);
+            }
+            button.parts = if self.face == Face::Vertical {
+                let seam = (lower.top - self.gap / 2. - target.top)
+                    .max(m.minimum_target())
+                    .min(target.height - m.minimum_target());
+                let primary = Rect {
+                    height: seam,
+                    ..target
+                };
+                let arrow = target.inset(Insets::new(0., seam, 0., 0.));
+                ItemParts::Split {
+                    layout: SplitLayout::Vertical,
+                    primary,
+                    arrow,
+                    chevron,
+                }
+            } else {
+                ItemParts::DropDown { chevron }
+            };
+            return button;
+        }
+        if self.face != Face::Button {
+            let width = (target.width - split.arrow_width).max(0.);
+            let primary = Rect { width, ..target };
+            let arrow = target.inset(Insets::new(width, 0., 0., 0.));
+            let chevron = arrow.centered(split.chevron);
+            content = content.inset(Insets::new(0., 0., arrow.width, 0.));
+            button.parts = if self.face == Face::Horizontal {
+                ItemParts::Split {
+                    layout: SplitLayout::Horizontal,
+                    primary,
+                    arrow,
+                    chevron,
+                }
+            } else {
+                ItemParts::DropDown { chevron }
+            };
+        }
         let has_icon = self.icon > 0.;
         let large = self.size == ControlSize::Large;
         let mut icon = content.centered(Size::new(self.icon, self.icon));
@@ -652,14 +864,8 @@ impl MeasuredButton<'_> {
                 label
             }
         });
-        ButtonBox {
-            id: self.item.id.clone(),
-            column,
-            outer,
-            target,
-            chrome,
-            icon: has_icon.then_some(icon),
-            label,
-        }
+        button.icon = has_icon.then_some(icon);
+        button.label = label;
+        button
     }
 }

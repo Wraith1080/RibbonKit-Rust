@@ -71,6 +71,118 @@ pub struct Colors {
 
 const BLUE: Rgb = Rgb(0x2b, 0x57, 0x9a);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputColors {
+    pub surface: Rgb,
+    pub border: Rgb,
+    pub hover_border: Rgb,
+    pub focus_border: Rgb,
+    pub selection: Rgb,
+    pub selection_opacity: f32,
+    pub caret: Rgb,
+    pub gallery_hover_border: Rgb,
+}
+
+/// Opaque popup and joined split-button roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuColors {
+    pub surface: Rgb,
+    pub border: Rgb,
+    pub title: Rgb,
+    pub help: Rgb,
+    pub companion: Rgb,
+    pub active_hover: Rgb,
+    pub pressed: Rgb,
+    pub checked: Rgb,
+    pub checked_hover: Rgb,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitPart {
+    Primary,
+    Arrow,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SplitState {
+    pub hovered: Option<SplitPart>,
+    pub pressed: Option<SplitPart>,
+    pub checked: bool,
+    pub open: bool,
+}
+
+/// None leaves the underlying surface visible. Draw the joined edge once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitLayers {
+    pub primary: Option<Rgb>,
+    pub arrow: Option<Rgb>,
+    pub checked_edge: Option<Rgb>,
+}
+
+impl MenuColors {
+    pub(super) fn resolve(mode: Mode, c: Colors, card: ClassicColors) -> Self {
+        let (companion, active_hover) = match mode {
+            Mode::Light => (Rgb(236, 236, 236), Rgb(230, 230, 230)),
+            Mode::Dark => (Rgb(42, 42, 42), Rgb(51, 51, 51)),
+        };
+        Self {
+            surface: card.flyout,
+            border: card.flyout_border,
+            title: c.primary_text,
+            help: c.secondary_text,
+            companion,
+            active_hover,
+            pressed: c.pressed,
+            checked: c.checked,
+            checked_hover: c.checked_hover,
+        }
+    }
+
+    pub fn split_layers(
+        &self,
+        state: SplitState,
+        primary_enabled: bool,
+        arrow_enabled: bool,
+    ) -> SplitLayers {
+        use SplitPart::*;
+        let enabled = |part: &SplitPart| match part {
+            Primary => primary_enabled,
+            Arrow => arrow_enabled,
+        };
+        let pressed = state
+            .pressed
+            .filter(enabled)
+            .or((state.open && arrow_enabled).then_some(Arrow));
+        let active = pressed.or(state.hovered.filter(enabled));
+        let checked = state.checked.then_some(self.checked);
+        let fill = if pressed.is_some() {
+            self.pressed
+        } else {
+            self.active_hover
+        };
+        let (primary, arrow) = match active {
+            Some(Primary) => (
+                Some(if state.checked && pressed.is_none() {
+                    self.checked_hover
+                } else {
+                    fill
+                }),
+                arrow_enabled.then_some(self.companion),
+            ),
+            Some(Arrow) => (
+                checked.or(primary_enabled.then_some(self.companion)),
+                Some(fill),
+            ),
+            None => (checked, None),
+        };
+        SplitLayers {
+            primary,
+            arrow,
+            checked_edge: checked,
+        }
+    }
+}
+
 /// Opaque surfaces for the classic ribbon's overflow controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClassicColors {

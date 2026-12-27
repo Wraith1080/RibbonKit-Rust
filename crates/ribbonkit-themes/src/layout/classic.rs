@@ -368,12 +368,14 @@ impl Metrics {
                 continue;
             }
 
-            // Compare only visible items. A hidden size change cannot create a tier.
+            // Dividers change advance even with identical button sizes.
+            let has_divider = full.buttons.iter().skip(1).any(|b| b.item.separator_before);
             if expanded.iter().any(|(_, previous)| {
-                previous
-                    .buttons
-                    .iter()
-                    .all(|b| b.size == b.item.size_for(tier))
+                (!has_divider || previous.divider == self.divider(tier))
+                    && previous
+                        .buttons
+                        .iter()
+                        .all(|b| b.size == b.item.size_for(tier))
             }) {
                 continue;
             }
@@ -392,7 +394,8 @@ impl Metrics {
                 };
                 buttons.push(measured);
             }
-            let measured = self.compose(group, full.launcher, full.band, full.limit, buttons)?;
+            let measured =
+                self.compose(group, full.launcher, full.band, full.limit, buttons, tier)?;
             advances.push((tier, measured.advance));
             expanded.push((tier, measured));
         }
