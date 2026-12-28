@@ -149,7 +149,9 @@ impl Presentation {
                 item.divider.is_some()
                     || match item.parts {
                         ItemParts::Button => false,
-                        ItemParts::DropDown { .. } => !crate::menu::supported(session, &item.id),
+                        ItemParts::DropDown { .. } | ItemParts::Split { .. } => {
+                            !crate::menu::supported(session, &item.id)
+                        }
                         _ => true,
                     }
             }) {

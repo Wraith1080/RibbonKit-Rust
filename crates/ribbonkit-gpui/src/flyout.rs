@@ -253,9 +253,9 @@ impl Ribbon {
         f.scroll.interrupt();
         let mut owned = f.owns_extra_focus(window);
         for target in f.targets() {
-            if let Some(h) = self.handles.remove(&target)
-                && h.is_focused(window)
-            {
+            let main = self.handles.remove(&target);
+            let arrow = self.arrows.remove(&target);
+            if main.iter().chain(&arrow).any(|h| h.is_focused(window)) {
                 owned = true;
                 if let Target::Placement(id) = target {
                     self.groups.remembered.insert(f.id.clone(), id);

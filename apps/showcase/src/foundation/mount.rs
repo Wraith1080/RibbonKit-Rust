@@ -18,6 +18,8 @@ pub(crate) struct Assets;
 const ICONS: &[(&str, &[u8])] = &[
     ("editor/bold.svg", BOLD),
     ("editor/paste.svg", PASTE),
+    ("editor/grid.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.5" stroke-linejoin="round"><path d="M3 3h18v18H3zM9 3v18m6-18v18M3 9h18M3 15h18"/></svg>"#),
+    ("editor/guides.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.6"><path d="M5 5h14v14H5z"/><path stroke-dasharray="3 2" d="M12 1v22M1 12h22"/></svg>"#),
     ("editor/copy.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.6" stroke-linejoin="round"><path d="M5 16H3V3h12v2M8 8h12v13H8z"/></svg>"#),
     ("editor/cut.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8 16 19 2M16 16 5 2"/></svg>"#),
     ("editor/brush.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3h16v10H4zM4 9h16M8 3v3m3-3v2M10 13v7a2 2 0 0 0 4 0v-7"/></svg>"#),
@@ -89,7 +91,65 @@ fn controls_tab(commands: &mut Vec<Command>) -> Tab {
         .push(dropdown("sections", "Select section", sections));
     let mut tab = Tab::new("tab.controls", "Controls");
     tab.groups.push(group);
+    tab.groups.push(split_group(commands));
     tab
+}
+
+fn split_group(commands: &mut Vec<Command>) -> Group {
+    use ribbonkit_core::{Menu, MenuRow, SplitLayout};
+    let mut group = Group::new("group.splits", "Split buttons");
+    group.layout = GroupLayout::Columns;
+    group.reduction = GroupReduction::ResizeThenCollapse;
+    group.collapsed_icon = Some("grid.svg".into());
+    for (id, label, kind) in [
+        ("view.guides", "Show guides", CommandKind::Toggle),
+        ("view.grid", "Gridlines", CommandKind::Toggle),
+        ("edit.paste_text", "Paste text only", CommandKind::Action),
+        ("view.guide_options", "Guide settings", CommandKind::Action),
+        ("view.grid_options", "Grid settings", CommandKind::Action),
+    ] {
+        commands.push(Command::new(id, label, kind));
+    }
+    for (id, primary, secondary, icon, layout) in [
+        (
+            "split.paste",
+            "edit.paste",
+            "edit.paste_text",
+            "paste.svg",
+            SplitLayout::Vertical,
+        ),
+        (
+            "split.grid",
+            "view.grid",
+            "view.grid_options",
+            "grid.svg",
+            SplitLayout::Vertical,
+        ),
+        (
+            "split.guides",
+            "view.guides",
+            "view.guide_options",
+            "guides.svg",
+            SplitLayout::Horizontal,
+        ),
+    ] {
+        let menu = Menu::new([MenuRow::command(format!("{id}.options"), secondary).into()]);
+        let mut item = Placement::split_with_layout(id, primary, menu, layout);
+        item.icon = Some(icon.into());
+        if layout == SplitLayout::Vertical {
+            item.reduced_sizes = ReducedSizes::Two(ControlSize::Medium, ControlSize::Small);
+        } else {
+            // Keep the label available at the smallest inline tier. The final
+            // collapsed opener must still save space after the icons shrink.
+            item.size = ControlSize::Medium;
+        }
+        group.items.push(item);
+    }
+    let mut shared = Placement::new("guides.shared", "view.guides");
+    shared.icon = Some("guides.svg".into());
+    shared.size = ControlSize::Medium;
+    group.items.push(shared);
+    group
 }
 
 pub(super) fn editor_definition(
@@ -353,6 +413,7 @@ impl Foundation {
         };
         self.ribbon
             .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
+        let controls = scene.contains("-menu-") || scene.contains("-split-");
         for (option, expected) in [
             (
                 Setting::Adaptive,
@@ -361,14 +422,14 @@ impl Foundation {
                     || scene.contains("-collapsed-")
                     || scene.contains("-minimized-")
                     || scene.contains("-temporary-")
-                    || scene.contains("-menu-")
+                    || controls
                     || scene.contains("-flyout-"),
             ),
             (
                 Setting::InlineOnly,
                 scene.contains("-inline-") || scene.contains("-scroll-"),
             ),
-            (Setting::Controls, scene.contains("-menu-")),
+            (Setting::Controls, controls),
             (Setting::Narrow, scene.contains("-scroll-")),
             (Setting::Touch, touch),
             (Setting::Direction, scene.ends_with("-rtl")),
@@ -385,7 +446,7 @@ impl Foundation {
             use super::demo::PreviewWidth;
             self.demo.width = match scene {
                 "light-inline-full" => PreviewWidth::Full,
-                _ if scene.contains("-menu-") => PreviewWidth::Auto,
+                _ if controls => PreviewWidth::Auto,
                 "light-inline-step" => PreviewWidth::Step,
                 _ if self.demo.narrow || scene.ends_with("-motion") => PreviewWidth::Auto,
                 _ => PreviewWidth::Minimum,

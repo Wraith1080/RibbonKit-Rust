@@ -123,9 +123,8 @@ impl Ribbon {
     }
 
     fn body_owns_focus(&self, w: &Window) -> bool {
-        self.handles
-            .iter()
-            .any(|(t, h)| !matches!(t, Target::Tab(_)) && h.is_focused(w))
+        self.focused_target(w)
+            .is_some_and(|t| !matches!(t, Target::Tab(_)))
     }
 
     /// Select a visible, enabled header on a minimized ribbon and enter its body.

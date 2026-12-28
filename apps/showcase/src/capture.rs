@@ -12,11 +12,13 @@ pub enum Set {
     Foundation,
     Popup,
     Menu,
+    Split,
 }
 
 pub fn run(set: Set) {
     let menu = matches!(set, Set::Menu);
-    let foundation = menu || matches!(set, Set::Foundation);
+    let split = matches!(set, Set::Split);
+    let foundation = menu || split || matches!(set, Set::Foundation);
     let popup = matches!(set, Set::Popup);
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
@@ -25,7 +27,9 @@ pub fn run(set: Set) {
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
-            let (scene_width, scene_height) = if menu {
+            let (scene_width, scene_height) = if split {
+                (WIDE_EDITOR, 540)
+            } else if menu {
                 (765, 600)
             } else if foundation {
                 (765, 540)
@@ -101,7 +105,9 @@ pub fn run(set: Set) {
                         })
                         .expect("check page and theme shortcuts");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if menu {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if split {
+                    "../../artifacts/split"
+                } else if menu {
                     "../../artifacts/menu"
                 } else if foundation {
                     "../../artifacts/foundation"
@@ -169,7 +175,14 @@ pub fn run(set: Set) {
                         println!("stack {percent}%");
                         continue;
                     }
-                    let scenes: &[(Page, &str)] = if menu {
+                    let scenes: &[(Page, &str)] = if split {
+                        &[
+                            (Page::Foundation, "light-split-compact-ltr"),
+                            (Page::Foundation, "dark-split-compact-rtl"),
+                            (Page::Foundation, "light-split-touch-ltr"),
+                            (Page::Foundation, "dark-split-touch-rtl"),
+                        ]
+                    } else if menu {
                         &[
                             (Page::Foundation, "light-menu-compact-ltr"),
                             (Page::Foundation, "dark-menu-touch-rtl"),
@@ -233,6 +246,7 @@ pub fn run(set: Set) {
                             })
                             .expect("set scene");
                         let adaptive_scene = menu
+                            || split
                             || name.contains("-flyout-")
                             || name.contains("-collapsed-")
                             || name.contains("-temporary-")
@@ -246,6 +260,58 @@ pub fn run(set: Set) {
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
                                 if let Some(ribbon) = mounted {
+                                    if split {
+                                        ribbon.update(cx, |r, cx| {
+                                            use ribbonkit_core::Update;
+                                            r.apply(
+                                                [
+                                                    Update::Checked("view.grid".into(), true),
+                                                    Update::Checked("view.guides".into(), true),
+                                                ],
+                                                window,
+                                                cx,
+                                            )
+                                            .unwrap();
+                                        });
+                                        window.draw(cx).clear(cx);
+                                        use gpui::{InputEvent, MouseMoveEvent};
+                                        if name.contains("-compact-") {
+                                            // Hover the lower Gridlines half to expose its bottom edge.
+                                            let x =
+                                                if name.ends_with("-rtl") { 635. } else { 466. };
+                                            window.dispatch_event(
+                                                MouseMoveEvent {
+                                                    position: point(px(x), px(240.)),
+                                                    modifiers: Default::default(),
+                                                    pressed_button: None,
+                                                }
+                                                .to_platform_input(),
+                                                cx,
+                                            );
+                                            window.draw(cx).clear(cx);
+                                            return window.render_to_image();
+                                        }
+                                        // Open Guides and hover the lower Paste half. Gridlines
+                                        // keeps its checked primary and transparent companion.
+                                        let id = "split.guides".into();
+                                        ribbon.update(cx, |r, cx| {
+                                            assert!(r.open_menu(&id, window, cx))
+                                        });
+                                        window.draw(cx).clear(cx);
+                                        let x = if name.ends_with("-rtl") { 618. } else { 492. };
+                                        window.dispatch_event(
+                                            MouseMoveEvent {
+                                                position: point(px(x), px(284.)),
+                                                modifiers: Default::default(),
+                                                pressed_button: None,
+                                            }
+                                            .to_platform_input(),
+                                            cx,
+                                        );
+                                        window.draw(cx).clear(cx);
+                                        assert_eq!(ribbon.read(cx).open_menu_id(), Some(&id));
+                                        return window.render_to_image();
+                                    }
                                     if menu {
                                         let long = name.contains("-touch-");
                                         let id = if long { "sections" } else { "select" }.into();
@@ -334,7 +400,40 @@ pub fn run(set: Set) {
                         scene
                             .save(out.join(format!("{name}-{percent}.png")))
                             .expect("write PNG");
-                        if menu {
+                        if split && name.contains("-touch-") {
+                            // Both halves must reach the shared edge, including near
+                            // the outside corners where an inner radius would show.
+                            let (x, companion, active) = if name.ends_with("-rtl") {
+                                (618, 42, 51)
+                            } else {
+                                (492, 236, 230)
+                            };
+                            // The text rasterizer can shift the strip by a few pixels.
+                            // Find the actual edges and compare every pixel at the join.
+                            let at = |x, y| scene.get_pixel(x, y).0;
+                            let gray = |v| [v, v, v, 255];
+                            let columns = (x - 46) * percent / 100..(x + 46) * percent / 100;
+                            let mut top = columns
+                                .filter(|&col| at(col, 211 * percent / 100) == gray(companion));
+                            let left = top.next().expect("Paste companion");
+                            let right = top.next_back().expect("Paste width");
+                            assert!(right - left >= 70 * percent / 100);
+                            let seam = (254 * percent / 100..272 * percent / 100)
+                                .find(|&y| at(left + 10, y) == gray(active))
+                                .expect("Paste arrow hover");
+                            for col in left..=right {
+                                assert_eq!(
+                                    at(col, seam - 1),
+                                    gray(companion),
+                                    "{name} {percent}% x={col}"
+                                );
+                                assert_eq!(
+                                    at(col, seam),
+                                    gray(active),
+                                    "{name} {percent}% x={col}"
+                                );
+                            }
+                        } else if menu {
                             // Probe the empty end of the heading and the inset above it.
                             // The RTL fixture is already scrolled to the final row.
                             let (x, y, fill, card) = if name.starts_with("dark-") {
@@ -421,7 +520,7 @@ pub fn run(set: Set) {
                         println!("{name} {percent}% {w}x{h}");
                     }
                 }
-                if foundation && !menu {
+                if foundation && !menu && !split {
                     let ribbon = handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;

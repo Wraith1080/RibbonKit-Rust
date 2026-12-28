@@ -81,13 +81,14 @@ struct Route {
     ribbon: WeakEntity<Ribbon>,
     generation: u64,
     target: Target,
+    arrow: bool,
 }
 
 impl Route {
     fn live(&self, r: &Ribbon) -> bool {
         !r.suspended
             && self.generation == r.generation
-            && r.handles.contains_key(&self.target)
+            && r.part_handle(&self.target, self.arrow).is_some()
             && r.surface(&self.target).map(|f| f.epoch) == self.surface
     }
 
@@ -110,7 +111,7 @@ impl Route {
             } else {
                 r.viewport_for(&self.target).request_reveal();
             }
-            let handle = &r.handles[&self.target];
+            let handle = r.part_handle(&self.target, self.arrow).unwrap();
             if handle.is_focused(window) {
                 cx.notify();
             } else {
@@ -159,14 +160,22 @@ impl Route {
 
     fn key_down(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         let _ = self.ribbon.update(cx, |r, cx| {
-            if !self.live(r) || !r.handles[&self.target].is_focused(window) {
+            if !self.live(r)
+                || !r
+                    .part_handle(&self.target, self.arrow)
+                    .is_some_and(|h| h.is_focused(window))
+            {
                 return;
             }
             let stroke = &event.keystroke;
             let m = stroke.modifiers;
             if let Target::Placement(id) = &self.target
-                && r.dropdown(&self.target)
-                && ((!m.modified() && matches!(stroke.key.as_str(), "up" | "down" | "f4"))
+                && r.menu_enabled(id)
+                && ((!m.modified()
+                    && (stroke.key == "f4"
+                        || (self.arrow && matches!(stroke.key.as_str(), "enter" | "space"))
+                        || (r.dropdown(&self.target)
+                            && matches!(stroke.key.as_str(), "up" | "down"))))
                     || (m.alt && !m.control && !m.platform && !m.shift && stroke.key == "down"))
             {
                 if !event.is_held {
@@ -206,6 +215,7 @@ impl Route {
             surface: ribbon.read(cx).surface(&target).map(|f| f.epoch),
             generation: ribbon.read(cx).generation,
             ribbon: ribbon.downgrade(),
+            arrow: false,
             target,
         }
     }
@@ -221,7 +231,8 @@ impl Route {
                 return None;
             }
             if let Some(button) = press
-                && (!r.handles[&self.target].is_focused(window)
+                && (self.arrow
+                    || !r.handles[&self.target].is_focused(window)
                     || !r.press.as_ref().is_some_and(|a| {
                         a.target.as_ref() == Some(&self.target) && a.button == button
                     }))
@@ -254,7 +265,7 @@ impl Route {
                     None
                 }
                 Target::Placement(id) => {
-                    if r.dropdown(&self.target) {
+                    if self.arrow || r.dropdown(&self.target) {
                         if press != Some(Press::Mouse) {
                             if r.open_menu_id() == Some(id) {
                                 r.close_menu(window, cx);
@@ -267,6 +278,9 @@ impl Route {
                     #[cfg(feature = "popup-proof")]
                     {
                         branch = r.proof_path();
+                    }
+                    if r.open_menu_id() == Some(id) {
+                        r.close_menu(window, cx);
                     }
                     let outcome = r.session.dispatch(Input::Activate(id.clone())).ok()?;
                     if outcome.changed && !released {
@@ -286,7 +300,8 @@ impl Route {
                     if branch != r.proof_path() {
                         return;
                     }
-                    if r.open_menu_id().is_some()
+                    if r.generation != self.generation
+                        || r.open_menu_id().is_some()
                         || r.temporary_epoch() != body
                         || r.groups
                             .open
@@ -341,7 +356,8 @@ impl Ribbon {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let route = Route::new(ribbon, target, cx);
+        let mut route = Route::new(ribbon, target, cx);
+        route.arrow = ribbon.read(cx).part_handle(&route.target, false).is_none();
         route.request_focus(window, cx);
         let r = ribbon.read(cx);
         route.live(r) && r.handles[&route.target].is_focused(window)
@@ -391,7 +407,19 @@ impl Ribbon {
         rect: ribbonkit_themes::Rect,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        self.bind_part(element, target, rect, false, cx)
+    }
+
+    pub(super) fn bind_part(
+        &self,
+        element: Stateful<Div>,
+        target: Target,
+        rect: ribbonkit_themes::Rect,
+        arrow: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let route = Rc::new(Route {
+            arrow,
             surface: self.surface(&target).map(|f| f.epoch),
             ribbon: cx.weak_entity(),
             generation: self.generation,
@@ -402,7 +430,7 @@ impl Ribbon {
         let click = route.clone();
         let focus = route.clone();
         let reveal = route.clone();
-        let element = if self.dropdown(&route.target) {
+        let element = if arrow || self.dropdown(&route.target) {
             let expand = route.clone();
             let collapse = route.clone();
             let epoch = self.surfaces.epoch();
@@ -492,7 +520,7 @@ impl Ribbon {
                 let _ = mouse.ribbon.update(cx, |r, cx| {
                     if mouse.live(r) {
                         if let Target::Placement(id) = &mouse.target
-                            && r.dropdown(&mouse.target)
+                            && (mouse.arrow || r.dropdown(&mouse.target))
                         {
                             window.prevent_default();
                             if r.open_menu_id() == Some(id) {
@@ -501,6 +529,9 @@ impl Ribbon {
                                 r.open_menu(id, window, cx);
                             }
                         } else {
+                            if matches!(&mouse.target, Target::Placement(id) if r.open_menu_id() == Some(id)) {
+                                r.close_menu(window, cx);
+                            }
                             Route::arm(Some(&mouse.target), r, Press::Mouse, window, cx);
                         }
                     } else {
@@ -726,6 +757,7 @@ mod tests {
             let item = &r.view.layout.groups[0].items[0];
             (
                 Route {
+                    arrow: false,
                     surface: None,
                     ribbon: ribbon.downgrade(),
                     generation: r.generation,

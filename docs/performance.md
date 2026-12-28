@@ -820,6 +820,10 @@ Use a new run name for another sample.
 
 On 27 December 2026 the [focused GPUI tests](../crates/ribbonkit-gpui/src/menu/tests.rs) exercised a 40-entry definition in a short client. A row drag, thumb drag and line wheel changed the offset with zero additional text measurement requests. After a warm open and 20 F4/Escape cycles the mount retained the same text entry and dock handle counts, with no additional motion requests. The open record owns the row handles and key subscription and was absent on close. Under the controlled GPUI clock the diagnostics stayed unchanged for another two seconds. This checks settled work in the test harness. Native input latency, heap retention and presentation timing remain unmeasured. See [M4-D verification](m4.md#m4-d-results) for the Windows runs.
 
+## M4-E split focus and measurement
+
+On 29 December 2026 the [GPUI split tests](../crates/ribbonkit-gpui/src/split/tests.rs) alternated a reduced layout and a 600 DIP layout three times. The focused arrow stayed addressable once in the accessibility tree. Each draw retained the starting handle count and added zero text measurement requests. Collapsing the group retired its extra arrow handle. Returning to full width restored the placement and the initial handle count. These are controlled GPUI assertions. No native timing or memory benchmark was run for this slice. See [M4-E verification](m4.md#m4-e-results).
+
 ## Measurement method
 
 - A new process opens a 1000 × 650 logical window per workload. Startup measures entry into main through the first GPUI next-frame callback. It excludes process launch overhead. Time to the first visible presentation remains unknown.

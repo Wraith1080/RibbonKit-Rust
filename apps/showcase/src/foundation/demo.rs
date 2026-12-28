@@ -79,7 +79,6 @@ pub(super) struct Demo {
     pub log: ActionLog,
     settings: Office2024,
     hidden: Option<TabId>,
-    bold: CommandId,
 }
 
 impl Default for Demo {
@@ -98,7 +97,6 @@ impl Default for Demo {
             width: PreviewWidth::Auto,
             report: None,
             hidden: None,
-            bold: "format.bold".into(),
             log: ActionLog::default(),
         }
     }
@@ -113,8 +111,22 @@ impl Demo {
         }
     }
 
-    pub fn bold(&self, session: &RibbonSession) -> NodeState {
-        session.state(&Target::Command(self.bold.clone())).unwrap()
+    pub fn toggle_source(&self, session: &RibbonSession) -> (&'static str, &'static str) {
+        if self.controls
+            && session
+                .selected_tab()
+                .is_some_and(|id| id.as_str() == "tab.controls")
+        {
+            ("Guides", "view.guides")
+        } else {
+            ("Bold", "format.bold")
+        }
+    }
+
+    pub fn toggle_state(&self, session: &RibbonSession) -> NodeState {
+        session
+            .state(&Target::Command(self.toggle_source(session).1.into()))
+            .unwrap()
     }
 
     pub fn selected_for(&self, option: Setting, session: &RibbonSession) -> bool {
@@ -139,8 +151,8 @@ impl Demo {
             Setting::Accent => self.settings.accent.is_some(),
             Setting::Title => self.settings.colored_title,
             Setting::Touch => self.settings.density == Density::Touch,
-            Setting::Disable => !self.bold(session).enabled,
-            Setting::Check => self.bold(session).checked == Some(true),
+            Setting::Disable => !self.toggle_state(session).enabled,
+            Setting::Check => self.toggle_state(session).checked == Some(true),
             Setting::TabVisibility => self.hidden.is_some(),
         }
     }
@@ -293,10 +305,21 @@ impl Demo {
                 ));
             }
             Setting::Disable => {
-                update = Some(Update::Enabled(Target::Command(self.bold.clone()), !next));
+                let (_, source) = self.toggle_source(ribbon.session());
+                // Disable both Guides presentations and the split's own menu
+                // in one update, including any currently open menu rows.
+                let command = Update::Enabled(Target::Command(source.into()), !next);
+                let split = (source == "view.guides")
+                    .then(|| Update::Enabled(Target::Placement("split.guides".into()), !next));
+                ribbon
+                    .apply(std::iter::once(command).chain(split), window, cx)
+                    .expect("valid editor update");
             }
             Setting::Check => {
-                update = Some(Update::Checked(self.bold.clone(), next));
+                update = Some(Update::Checked(
+                    self.toggle_source(ribbon.session()).1.into(),
+                    next,
+                ));
             }
             Setting::TabVisibility => {
                 // Restore the hidden tab before hiding another.

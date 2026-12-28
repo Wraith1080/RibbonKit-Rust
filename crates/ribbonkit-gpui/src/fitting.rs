@@ -285,9 +285,7 @@ impl Element for FittedRibbon {
                         if before != inline.collapsed.len() {
                             r.reconcile_focus(None, window, cx);
                             self.focused = r.focused_target(window);
-                            if window.last_input_was_keyboard() {
-                                r.keyboard_focus = self.focused.clone();
-                            }
+                            r.set_keyboard_focus(self.focused.as_ref(), window);
                         } else {
                             r.invalidate_input();
                         }

@@ -149,9 +149,49 @@ impl Ribbon {
     pub fn focused_target(&self, window: &Window) -> Option<Target> {
         self.handles
             .iter()
+            .chain(&self.arrows)
             .find(|(_, h)| h.is_focused(window))
             .map(|(key, _)| key.clone())
             .or_else(|| self.surfaces.row(window))
+    }
+
+    /// Which button has focus within a split, if any. A menu row has its own target.
+    pub fn focused_split_part(&self, window: &Window) -> Option<crate::SplitPart> {
+        let key = self.focused_target(window)?;
+        self.split(&key).then(|| {
+            if self
+                .part_handle(&key, true)
+                .is_some_and(|h| h.is_focused(window))
+            {
+                crate::SplitPart::Arrow
+            } else {
+                crate::SplitPart::Primary
+            }
+        })
+    }
+
+    pub(super) fn set_keyboard_focus(&mut self, focused: Option<&Target>, w: &Window) {
+        self.keyboard_focus = focused.filter(|_| w.last_input_was_keyboard()).cloned();
+        self.arrow_focus = self
+            .keyboard_focus
+            .as_ref()
+            .and_then(|key| self.part_handle(key, true))
+            .is_some_and(|h| h.is_focused(w));
+    }
+
+    pub(super) fn split(&self, key: &Target) -> bool {
+        matches!(key, Target::Placement(id) if self.session.definition().resolve(id)
+            .is_some_and(|r| r.command.is_some() && r.placement.menu().is_some()))
+    }
+
+    pub(super) fn part_handle(&self, key: &Target, arrow: bool) -> Option<&gpui::FocusHandle> {
+        let default = self.handles.get(key)?;
+        if let Some(extra) = self.arrows.get(key) {
+            return Some(if arrow { extra } else { default });
+        }
+        let arrow_only =
+            matches!(key, Target::Placement(id) if self.split(key) && self.menu_enabled(id));
+        (arrow == arrow_only).then_some(default)
     }
 
     fn header_neighbor(&self, id: &TabId, movement: Move) -> Option<Target> {
@@ -214,8 +254,17 @@ impl Ribbon {
             Target::Group(id) if matches!(movement, Move::Down | Move::Up) => {
                 return self.show_group(id, matches!(movement, Move::Up), window, cx);
             }
-            Target::Placement(_) | Target::Group(_) => body_neighbor(self, current, movement)
-                .or_else(|| {
+            Target::Placement(_) | Target::Group(_) => {
+                let neighbor = body_neighbor(self, current, movement);
+                if neighbor.is_none()
+                    && matches!(movement, Move::Up | Move::Down)
+                    && let Target::Placement(id) = current
+                    && self.split(current)
+                    && self.show_menu(id, matches!(movement, Move::Up), window, cx)
+                {
+                    return true;
+                }
+                neighbor.or_else(|| {
                     if self.surface(current).is_some() {
                         return self.flyout_edge(matches!(movement, Move::Previous | Move::Up));
                     }
@@ -224,7 +273,8 @@ impl Ribbon {
                     } else {
                         None
                     }
-                }),
+                })
+            }
             _ => None,
         };
         let Some(next) = next else { return false };
@@ -247,12 +297,13 @@ impl Ribbon {
         self.invalidate_input();
         self.retire_invalid_body();
         let mut old = std::mem::take(&mut self.handles);
+        let mut arrows = std::mem::take(&mut self.arrows);
         let remeasured = previous.is_some();
         let changed_tab = previous.is_some_and(|p| p.panel != self.view.panel);
         // A replacement can move the same placement ID to a different tab.
         let lost_panel_focus = changed_tab
             && (self.surfaces.focused(window)
-                || old.iter().any(|(t, handle)| {
+                || old.iter().chain(&arrows).any(|(t, handle)| {
                     matches!(t, Target::Placement(_) | Target::Group(_))
                         && handle.is_focused(window)
                 }));
@@ -304,8 +355,15 @@ impl Ribbon {
                 _ => self.session.state(target),
             }
             .is_ok_and(|s| s.visible && s.enabled);
-            if !enabled {
+            let arrow = matches!(target, Target::Placement(id) if self.split(target) && self.menu_enabled(id));
+            if !enabled && !arrow {
                 continue;
+            }
+            if enabled && arrow {
+                let extra = arrows
+                    .remove(target)
+                    .unwrap_or_else(|| cx.focus_handle().tab_stop(false));
+                self.arrows.insert(target.clone(), extra);
             }
             if let Target::Tab(id) = target
                 && (self.entry.is_none() || self.session.selected_tab() == Some(id))
@@ -315,6 +373,13 @@ impl Ribbon {
             let handle = old.remove(target).unwrap_or_else(|| cx.focus_handle());
             let stop = matches!(target, Target::Placement(_));
             self.handles.insert(target.clone(), handle.tab_stop(stop));
+        }
+        // When the second part disappears, repair through the same occurrence
+        // before falling back to the collapsed opener or a neighboring command.
+        if let Some((key, _)) = arrows.iter().find(|(_, h)| h.is_focused(window))
+            && let Some(h) = self.handles.get(key).or_else(|| old.get(key))
+        {
+            window.focus(h, cx);
         }
         self.reconcile_menu(&old, window, cx);
         let previous = previous.unwrap_or(&self.view);

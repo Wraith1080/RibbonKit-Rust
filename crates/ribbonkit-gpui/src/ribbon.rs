@@ -57,6 +57,9 @@ pub struct Ribbon {
     pub(super) minimize: crate::minimized::Minimize,
     pub(super) keyboard_focus: Option<Target>,
     pub(super) handles: HashMap<Target, FocusHandle>,
+    // Only splits with two eligible parts need a second, non-Tab focus handle.
+    pub(super) arrows: HashMap<Target, FocusHandle>,
+    pub(super) arrow_focus: bool,
     pub(super) entry: Option<Target>,
     pub(super) suspended: bool,
     pub(super) generation: u64,
@@ -93,6 +96,8 @@ impl Ribbon {
             surfaces: Default::default(),
             keyboard_focus: None,
             handles: HashMap::new(),
+            arrows: HashMap::new(),
+            arrow_focus: false,
             entry: None,
             suspended: false,
             generation: 0,
@@ -133,7 +138,9 @@ impl Ribbon {
         self.cache.stats.map(|stats| RibbonDiagnostics {
             motion_requests: self.motion.requests.get(),
             arrangements: self.strip.arrangements() + self.body.arrangements(),
-            handles: self.handles.len() + usize::from(self.minimize.toggle.is_some()),
+            handles: self.handles.len()
+                + self.arrows.len()
+                + usize::from(self.minimize.toggle.is_some()),
             body_clipped: self.body_visible() && self.body.clipped(),
             ..stats
         })
@@ -292,7 +299,7 @@ impl Ribbon {
         }
         self.invalidate_input();
         if value
-            && (self.handles.values().any(|h| h.is_focused(window))
+            && (self.focused_target(window).is_some()
                 || self
                     .minimize
                     .toggle

@@ -546,6 +546,12 @@ impl Metrics {
         let icon = if has_icon { icon_size } else { 0. };
         let icon_only = has_icon && size == ControlSize::Small;
         let padding = match size {
+            // Keep the vertical chevron clear of the lower border even when
+            // Compact consumes the full available height.
+            ControlSize::Large if face == Face::Vertical => Insets {
+                bottom: b.large_padding.bottom.max(split.vertical_gap),
+                ..b.large_padding
+            },
             ControlSize::Large => b.large_padding,
             ControlSize::Small if icon_only => b.small_padding,
             _ => b.medium_padding,
@@ -584,14 +590,20 @@ impl Metrics {
                 wrap,
             }
             .measure(host, TextRole::Command(size))?;
-            if let Some(limit) = wrap {
+            if let Some(limit) = wrap
+                && face != Face::Vertical
+            {
                 text.height = text.height.max(b.large_label_min_height).min(limit.height);
             }
             Some(text)
         };
         let label = text.unwrap_or_default();
         let content = if large {
-            Size::new(icon.max(label.width), icon + gap + label.height)
+            // The minimum reserves alignment space, not extra lines of ink.
+            Size::new(
+                icon.max(label.width),
+                icon + gap + label.height.max(b.large_label_min_height),
+            )
         } else {
             let end = if has_icon && !icon_only {
                 b.medium_label_end
@@ -784,29 +796,17 @@ impl MeasuredButton<'_> {
             || (self.face == Face::DropDown && self.size == ControlSize::Large)
         {
             let label = self.text.unwrap_or_default();
-            let below = label.height + split.vertical_gap + split.chevron.height;
-            let height = below + self.icon + self.gap;
+            let tail = split.vertical_gap + split.chevron.height;
+            let height =
+                label.height.max(m.button.large_label_min_height) + tail + self.icon + self.gap;
             let stack = content.centered(Size::new(content.width, height));
-            let lower = stack.inset(Insets::new(0., self.icon + self.gap, 0., 0.));
-            let chevron = lower
-                .inset(Insets::new(0., label.height + split.vertical_gap, 0., 0.))
-                .centered(split.chevron);
-            button.label = Some(
-                lower
-                    .inset(Insets::new(
-                        0.,
-                        0.,
-                        0.,
-                        split.vertical_gap + split.chevron.height,
-                    ))
-                    .centered(label),
-            );
             if self.icon > 0. {
                 let mut icon = stack.centered(Size::new(self.icon, self.icon));
                 icon.top = stack.top;
                 button.icon = Some(icon);
             }
-            button.parts = if self.face == Face::Vertical {
+            let lower = stack.inset(Insets::new(0., self.icon + self.gap, 0., 0.));
+            let halves = (self.face == Face::Vertical).then(|| {
                 let seam = (lower.top - self.gap / 2. - target.top)
                     .max(m.minimum_target())
                     .min(target.height - m.minimum_target());
@@ -815,6 +815,24 @@ impl MeasuredButton<'_> {
                     ..target
                 };
                 let arrow = target.inset(Insets::new(0., seam, 0., 0.));
+                (primary, arrow)
+            });
+            // The WPF vertical caption and chevron are centered together in
+            // the bottom half. Extra Touch height belongs to that half too.
+            let area = halves.map_or(lower, |(_, arrow)| {
+                arrow.inset(Insets::new(
+                    0.,
+                    0.,
+                    0.,
+                    self.padding.bottom + m.chrome_margin,
+                ))
+            });
+            let caption = area.centered(Size::new(area.width, label.height + tail));
+            let chevron = caption
+                .inset(Insets::new(0., label.height + split.vertical_gap, 0., 0.))
+                .centered(split.chevron);
+            button.label = Some(caption.inset(Insets::new(0., 0., 0., tail)).centered(label));
+            button.parts = if let Some((primary, arrow)) = halves {
                 ItemParts::Split {
                     layout: SplitLayout::Vertical,
                     primary,

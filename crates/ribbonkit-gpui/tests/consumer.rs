@@ -170,6 +170,120 @@ fn focus_first_item(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
 }
 
 #[test]
+fn split_rebinds_inside_click_keeps_both_parents_and_dismisses_on_action() {
+    use ribbonkit_core::{GroupReduction, Menu, MenuRow};
+    use ribbonkit_gpui::SplitPart;
+    let mut app = TestAppContext::single();
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    let group = &mut draft.tabs[0].groups[0];
+    group.reduction = GroupReduction::Collapse;
+    group.items[0] = Placement::split(
+        "bold.primary",
+        "format.bold",
+        Menu::new([MenuRow::command("options", "edit.paste").into()]),
+    );
+    group.items[2] = Placement::split(
+        "paste.favorite",
+        "edit.paste",
+        Menu::new([MenuRow::command("paste.option", "format.bold").into()]),
+    );
+    let (editor, cx) =
+        app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+    cx.simulate_resize(gpui::size(gpui::px(135.), gpui::px(500.)));
+    let ribbon = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let ribbon = editor.read(a).ribbon.clone();
+        ribbon.update(a, |r, cx| {
+            r.set_reduce_motion(true, cx);
+            r.set_minimized(true, w, cx);
+            assert!(r.open_temporary_body("tab.home".into(), w, cx));
+        });
+        ribbon
+    });
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, a| w.draw(a).clear(a));
+    };
+    draw(cx);
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+    cx.update(|_, a| {
+        assert_eq!(ribbon.read(a).open_menu_id(), Some(&"bold.primary".into()));
+        assert!(editor.read(a).clicks.is_empty());
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    for (key, checked) in [("enter", true), ("space", false)] {
+        edge(cx, key, true);
+        edge(cx, key, false);
+        draw(cx);
+        cx.update(|w, a| {
+            let r = ribbon.read(a);
+            assert!(r.is_temporary_body_open());
+            assert_eq!(r.open_group_id(), Some(&"group.font".into()));
+            assert_eq!(r.focused_split_part(w), Some(SplitPart::Primary));
+            assert_eq!(
+                r.session()
+                    .placement_state(&"bold.favorite".into())
+                    .unwrap()
+                    .checked,
+                Some(checked)
+            );
+        });
+    }
+    cx.update(|w, a| {
+        let host = editor.read(a);
+        assert_eq!(host.clicks, ["bold.primary", "bold.primary"]);
+        assert_eq!(host.executions, ["replacement", "replacement"]);
+        // The first on_click disabled Paste. Its menu remains eligible.
+        assert!(!Ribbon::activate_placement(
+            &ribbon,
+            "paste.favorite".into(),
+            w,
+            a
+        ));
+        assert!(Ribbon::focus_placement(
+            &ribbon,
+            "paste.favorite".into(),
+            w,
+            a
+        ));
+        assert_eq!(ribbon.read(a).focused_split_part(w), Some(SplitPart::Arrow));
+    });
+    draw(cx);
+    edge(cx, "enter", true);
+    edge(cx, "enter", false);
+    draw(cx);
+    cx.update(|w, a| {
+        ribbon.update(a, |r, cx| {
+            assert_eq!(r.open_menu_id(), Some(&"paste.favorite".into()));
+            r.close_menu(w, cx);
+            r.apply(
+                [Update::Enabled(Target::Command("edit.paste".into()), true)],
+                w,
+                cx,
+            )
+            .unwrap();
+        });
+        assert!(Ribbon::activate_placement(
+            &ribbon,
+            "paste.favorite".into(),
+            w,
+            a
+        ));
+        assert!(!ribbon.read(a).is_temporary_body_open());
+        assert!(ribbon.read(a).open_group_id().is_none());
+        assert_eq!(
+            editor.read(a).clicks,
+            ["bold.primary", "bold.primary", "paste.favorite"]
+        );
+        assert_eq!(editor.read(a).executions.len(), 3);
+    });
+}
+
+#[test]
 fn dropdown_public_routes_are_scoped_to_the_mount_and_opening() {
     use ribbonkit_core::{Menu, MenuRow};
     let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();

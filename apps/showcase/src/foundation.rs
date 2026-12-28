@@ -128,8 +128,11 @@ impl Showcase {
             Setting::Touch => ("density", "Touch".into()),
             Setting::Accent => ("accent", "Teal accent".into()),
             Setting::Title => ("title", "Color title".into()),
-            Setting::Disable => ("disable", "Disable Bold".into()),
-            Setting::Check => ("check", "Check Bold".into()),
+            Setting::Disable => (
+                "disable",
+                format!("Disable {}", demo.toggle_source(session).0),
+            ),
+            Setting::Check => ("check", format!("Check {}", demo.toggle_source(session).0)),
             Setting::TabVisibility => ("visibility", demo.tab_action(session)),
         };
         let id = SharedString::from(format!("foundation.{key}"));
@@ -186,7 +189,7 @@ impl Showcase {
         let c = demo.theme.colors();
         let m = demo.theme.metrics();
         let last = demo.log.last.as_deref().unwrap_or("None");
-        let checked = demo.bold(self.foundation().session(cx)).checked == Some(true);
+        let checked = demo.toggle_state(self.foundation().session(cx)).checked == Some(true);
         let summary = match demo.log.executions {
             1 => "1 execution".to_owned(),
             n => format!("{n} executions"),

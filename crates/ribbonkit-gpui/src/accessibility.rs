@@ -11,6 +11,7 @@ pub(super) struct Control {
     pub menu_clip: Option<accesskit::Rect>,
     pub button: Stateful<Div>,
     pub enabled: bool,
+    snap_edges: bool,
     pub required: bool,
     pub language: Option<SharedString>,
 }
@@ -20,11 +21,19 @@ impl Control {
         Self {
             button,
             enabled,
+            snap_edges: false,
             clip: None,
             menu_clip: None,
             required: false,
             language: None,
         }
+    }
+
+    /// Joined parts share a physical edge. Avoid a one-pixel gap in clients
+    /// that round a fractional origin and extent separately.
+    pub fn snap_edges(mut self) -> Self {
+        self.snap_edges = true;
+        self
     }
 
     pub fn clipped(mut self, viewport: &crate::viewport::Scroll) -> Self {
@@ -65,6 +74,17 @@ impl Element for Control {
                 node.clear_bounds();
             } else {
                 node.set_bounds(visible);
+            }
+        }
+        if self.snap_edges
+            && let Some(b) = node.bounds()
+        {
+            let bounds =
+                accesskit::Rect::new(b.x0.round(), b.y0.round(), b.x1.round(), b.y1.round());
+            if bounds.is_empty() {
+                node.clear_bounds();
+            } else {
+                node.set_bounds(bounds);
             }
         }
         if self.required {

@@ -39,6 +39,7 @@ pub(super) struct Surfaces {
 
 struct Open {
     owner: PlacementId,
+    return_to_arrow: bool,
     epoch: u64,
     body: Option<u64>,
     group: Option<u64>,
@@ -197,7 +198,13 @@ impl Ribbon {
     }
 
     pub(super) fn dropdown(&self, target: &Target) -> bool {
-        matches!(target,Target::Placement(id) if self.session.definition().resolve(id).is_some_and(|r| r.placement.menu().is_some()))
+        matches!(target,Target::Placement(id) if self.session.definition().resolve(id).is_some_and(|r| r.command.is_none() && r.placement.menu().is_some()))
+    }
+
+    pub(super) fn menu_enabled(&self, id: &PlacementId) -> bool {
+        self.session
+            .menu_state(id)
+            .is_ok_and(|s| s.is_some_and(|s| s.visible && s.enabled))
     }
 
     /// Open a mounted dropdown and focus the first eligible row. Geometry is
@@ -216,7 +223,7 @@ impl Ribbon {
         let key = Target::Placement(id.clone());
         if self.suspended
             || !self.handles.contains_key(&key)
-            || !self.dropdown(&key)
+            || !self.menu_enabled(id)
             || self.open_menu_id() == Some(id)
         {
             return false;
@@ -276,6 +283,7 @@ impl Ribbon {
         });
         let mut menu = Open {
             owner: id.clone(),
+            return_to_arrow: self.arrows.get(&key).is_some_and(|h| h.is_focused(w)),
             epoch,
             body: self.temporary_epoch(),
             group: self.surface(&key).map(|f| f.epoch),
@@ -317,7 +325,9 @@ impl Ribbon {
             return false;
         };
         if menu.focused(w) {
-            if restore && let Some(h) = self.handles.get(&Target::Placement(menu.owner)) {
+            let key = Target::Placement(menu.owner);
+            let arrow = self.arrows.get(&key).filter(|_| menu.return_to_arrow);
+            if restore && let Some(h) = arrow.or_else(|| self.handles.get(&key)) {
                 w.focus(h, cx);
             } else {
                 w.blur(cx);
@@ -338,6 +348,7 @@ impl Ribbon {
         };
         let key = Target::Placement(menu.owner.clone());
         if !self.handles.contains_key(&key)
+            || !self.menu_enabled(&menu.owner)
             || menu.body != self.temporary_epoch()
             || menu.group != self.surface(&key).map(|f| f.epoch)
         {

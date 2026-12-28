@@ -184,12 +184,23 @@ impl Placement {
         )
     }
 
+    /// Horizontal split. The primary command determines action or toggle behavior.
     pub fn split(id: impl Into<PlacementId>, primary: impl Into<CommandId>, menu: Menu) -> Self {
+        Self::split_with_layout(id, primary, menu, SplitLayout::Horizontal)
+    }
+
+    /// A vertical split uses its horizontal face when reduced or missing an icon.
+    pub fn split_with_layout(
+        id: impl Into<PlacementId>,
+        primary: impl Into<CommandId>,
+        menu: Menu,
+        layout: SplitLayout,
+    ) -> Self {
         Self::with_control(
             id,
             Control::Split {
                 primary: primary.into(),
-                layout: SplitLayout::default(),
+                layout,
                 menu,
             },
         )

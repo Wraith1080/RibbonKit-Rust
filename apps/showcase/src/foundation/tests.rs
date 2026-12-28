@@ -81,7 +81,7 @@ fn adaptive_preview_reuses_the_mount_and_restores_the_fixed_definition() {
     cx.update(|_, a| {
         let f = host.read(a).foundation();
         assert_eq!(f.session(a).definition().tabs().len(), 2);
-        assert_eq!(f.demo.bold(f.session(a)).checked, Some(true));
+        assert_eq!(f.demo.toggle_state(f.session(a)).checked, Some(true));
         assert_eq!(f.demo.tab_action(f.session(a)), "Hide Home");
         assert_eq!(f.counts(), (1, 1));
         assert_eq!(ribbon.read(a).inline_fit(), None);
@@ -141,7 +141,7 @@ fn shortcuts_mount_once_and_preserve_session_on_return() {
         let f = host.read(a).foundation();
         assert_eq!(ribbon.entity_id(), f.ribbon.entity_id());
         assert_eq!(f.demo.log.last.as_deref(), Some("paste.favorite"));
-        assert_eq!(f.demo.bold(f.session(a)).checked, Some(false));
+        assert_eq!(f.demo.toggle_state(f.session(a)).checked, Some(false));
         assert_eq!((f.demo.log.clicks, f.demo.log.executions), (3, 3));
     });
 }
@@ -192,6 +192,6 @@ fn host_changes_repair_focus_and_only_bound_clicks_execute() {
         assert_eq!(f.demo.log.last.as_deref(), Some("view.launcher"));
         assert_eq!((f.demo.log.clicks, f.demo.log.executions), (2, 1));
         assert_eq!(f.session(a).selected_index(), Some(0));
-        assert_eq!(f.demo.bold(f.session(a)).checked, Some(true));
+        assert_eq!(f.demo.toggle_state(f.session(a)).checked, Some(true));
     });
 }

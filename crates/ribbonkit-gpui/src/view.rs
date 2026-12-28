@@ -15,7 +15,7 @@ pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
-const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+pub(super) const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 
 fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, Rect)> {
     let key @ Target::Placement(id) = focused? else {
@@ -291,6 +291,12 @@ impl Ribbon {
     }
 
     fn command(&self, item: &ButtonBox, parent: Rect, cx: &Context<Self>) -> Control {
+        if matches!(
+            item.parts,
+            ribbonkit_themes::layout::ItemParts::Split { .. }
+        ) {
+            return self.split_button(item, parent, cx);
+        }
         #[cfg(feature = "popup-proof")]
         if let Some(split) = self.proof_split(item, parent, cx) {
             return split;
@@ -735,11 +741,7 @@ impl Render for Ribbon {
             self.dismiss_temporary(false, window, cx);
         }
         self.prepare_motion(window, cx);
-        self.keyboard_focus = if window.last_input_was_keyboard() {
-            focused.clone()
-        } else {
-            None
-        };
+        self.set_keyboard_focus(focused.as_ref(), window);
         if self.view.inline.is_some() || self.is_minimized() {
             return crate::fitting::FittedRibbon {
                 ribbon: cx.weak_entity(),

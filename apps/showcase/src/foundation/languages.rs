@@ -45,7 +45,9 @@ impl Language {
     pub fn resources(self) -> RibbonResources {
         use ribbonkit_gpui::ScrollAction::*;
         let strings = match self {
-            Self::English => RibbonResources::new("en-US").tab_list_name("Ribbon tabs"),
+            Self::English => RibbonResources::new("en-US")
+                .tab_list_name("Ribbon tabs")
+                .split_arrow_name("split.guides", "Guide options"),
             Self::Indonesian => RibbonResources::new("id-ID")
                 .minimize_names("Minimalkan pita", "Pulihkan pita")
                 .scroll_name(StripStart, "Gulir tab mundur")
@@ -80,6 +82,15 @@ impl Language {
                 .text("edit.select", "Pilih semua")
                 .text("tab.controls", "Kontrol")
                 .text("group.selection", "Pilihan")
+                .text("group.splits", "Tombol terpisah")
+                .text("view.guides", "Tampilkan panduan")
+                .text("view.grid", "Garis kisi")
+                .text("edit.paste_text", "Tempel teks saja")
+                .text("view.guide_options", "Pengaturan panduan")
+                .text("view.grid_options", "Pengaturan kisi")
+                .split_arrow_name("split.paste", "Opsi tempel")
+                .split_arrow_name("split.guides", "Opsi panduan")
+                .split_arrow_name("split.grid", "Opsi garis kisi")
                 .text("select", "Pilih")
                 .text("sections", "Pilih bagian")
                 .text("select.heading", "Alat pemilihan")
@@ -187,6 +198,8 @@ impl Language {
             .icon("bold.svg", "editor/bold.svg")
             .icon("compact-bold.svg", "editor/bold.svg")
             .icon("paste.svg", "editor/paste.svg")
+            .icon("grid.svg", "editor/grid.svg")
+            .icon("guides.svg", "editor/guides.svg")
             .icon("copy.svg", "editor/copy.svg")
             .icon("cut.svg", "editor/cut.svg")
             .icon("brush.svg", "editor/brush.svg")

@@ -22,6 +22,7 @@ use ribbonkit_themes::{
 #[derive(Default)]
 struct Host {
     calls: usize,
+    large_text_height: Option<f32>,
     help_widths: Vec<f32>,
 }
 
@@ -45,7 +46,7 @@ impl Measure for Host {
                 Size::new(w, 16. * (760. / w).ceil())
             }
             TextRole::MenuTitle if req.label.fallback == "Tall" => Size::new(60., 40.),
-            TextRole::Command(Large) => Size::new(66., 32.),
+            TextRole::Command(Large) => Size::new(66., self.large_text_height.unwrap_or(32.)),
             TextRole::Opener => Size::new(24., 14.),
             _ => Size::new(40., 16.),
         }
@@ -102,6 +103,54 @@ fn anchor() -> PopupAnchor {
         anchor: Rect::new(550., 330., 60., 30.),
         direction: Ltr,
         kind: PopupKind::Below,
+    }
+}
+
+#[test]
+fn vertical_split_centers_the_caption_and_chevron_clear_of_the_bottom_edge() {
+    let s = session(vec![split()]);
+    for density in [Compact, Touch] {
+        let m = metrics(density);
+        let mut reference = None;
+        for height in [16., 32.] {
+            let mut host = Host {
+                large_text_height: Some(height),
+                ..Default::default()
+            };
+            let layout = m.layout(&s, &mut host).unwrap();
+            let item = &layout.groups[0].items[0];
+            let ItemParts::Split {
+                primary,
+                arrow,
+                chevron,
+                ..
+            } = item.parts
+            else {
+                panic!()
+            };
+            let geometry = (item.icon, primary, arrow);
+            assert_eq!(*reference.get_or_insert(geometry), geometry);
+            let label = item.label.unwrap();
+            let gap = m.split(Large).vertical_gap;
+            assert!(label.top >= arrow.top);
+            assert_eq!(chevron.top - (label.top + label.height), gap);
+            let bottom = item.chrome.top + item.chrome.height;
+            let clearance = bottom - (chevron.top + chevron.height);
+            assert!(clearance >= gap);
+            assert_eq!(
+                clearance - (label.top - arrow.top),
+                gap.max(m.button.large_padding.bottom)
+            );
+            if height == 16. {
+                assert_eq!(label.height, height);
+                for scale in [1., 1.25, 1.5, 2.] {
+                    assert!(
+                        (bottom * scale).round() - ((chevron.top + chevron.height) * scale).round()
+                            >= 4.
+                    );
+                }
+            }
+        }
     }
 }
 

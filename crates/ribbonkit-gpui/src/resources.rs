@@ -1,5 +1,5 @@
 use gpui::{App, FocusHandle, SharedString};
-use ribbonkit_core::{ControlSize, Label, Placement, Target};
+use ribbonkit_core::{ControlSize, Label, Placement, PlacementId, Target};
 use ribbonkit_themes::{Direction, Office2024, Theme};
 use std::{collections::HashMap, fmt, fmt::Write};
 
@@ -32,6 +32,7 @@ pub struct RibbonResources {
     pub(super) tab_list_name: Option<SharedString>,
     text: HashMap<String, SharedString>,
     names: HashMap<Target, SharedString>,
+    arrow_names: HashMap<PlacementId, SharedString>,
     scroll_names: HashMap<ScrollAction, SharedString>,
     minimize_names: [Option<SharedString>; 2],
     icons: HashMap<String, SharedString>,
@@ -49,6 +50,24 @@ impl RibbonResources {
 
     pub fn locale(&self) -> &str {
         &self.locale
+    }
+
+    /// Localize a split's expander independently from its primary command.
+    pub fn split_arrow_name(
+        mut self,
+        id: impl Into<PlacementId>,
+        name: impl Into<SharedString>,
+    ) -> Self {
+        self.arrow_names.insert(id.into(), name.into());
+        self
+    }
+
+    pub(super) fn arrow_label(&self, id: &PlacementId, primary: &str) -> SharedString {
+        self.arrow_names
+            .get(id)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("{primary} options").into())
     }
 
     /// Override the accessible name of a scroll button. Blank names use English.
