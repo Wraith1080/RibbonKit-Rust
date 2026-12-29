@@ -13,6 +13,7 @@ pub(super) struct Control {
     pub enabled: bool,
     snap_edges: bool,
     pub required: bool,
+    pub help: Option<SharedString>,
     pub language: Option<SharedString>,
 }
 
@@ -26,6 +27,7 @@ impl Control {
             menu_clip: None,
             required: false,
             language: None,
+            help: None,
         }
     }
 
@@ -60,6 +62,9 @@ impl Element for Control {
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         self.button.write_a11y_info(node);
+        if let Some(help) = &self.help {
+            node.set_description(help.to_string());
+        }
         if let Some(language) = &self.language {
             node.set_language(language.to_string());
         }

@@ -1,14 +1,10 @@
 use super::{BoxPx, Frame, Gesture, Open, Ribbon};
 use crate::{accessibility::Control, view::ink};
 use gpui::{
-    AnyElement, AvailableSpace, ClickEvent, Context, MouseButton, MouseMoveEvent, Role, Toggled,
-    Window,
-    accesskit::{Action, Rect as DeviceRect},
-    canvas, div, point,
-    prelude::*,
-    px, size, svg,
+    AvailableSpace, Context, MouseButton, MouseMoveEvent, Role, Window,
+    accesskit::Rect as DeviceRect, canvas, div, point, prelude::*, px, size,
 };
-use ribbonkit_core::{PlacementRef, Target};
+use ribbonkit_core::Target;
 use ribbonkit_themes::{
     Direction, Rect,
     layout::{MenuLineKind, PopupAnchor, PopupKind},
@@ -61,14 +57,53 @@ impl Open {
 }
 
 impl Ribbon {
+    // One prepaint pass for the whole chain, including owners in a translated
+    // group or temporary body. Drop a clipped suffix before creating elements.
+    fn paint_menus(
+        &mut self,
+        mut anchor: BoxPx,
+        client: BoxPx,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for depth in 0..self.surfaces.menus.len() {
+            let menu = &self.surfaces.menus[depth];
+            let route = (self.generation, menu.epoch);
+            if depth > 0 {
+                let parent = &self.surfaces.menus[depth - 1];
+                let frame = parent.frame.as_ref().unwrap();
+                let Some(row) =
+                    frame
+                        .layout
+                        .row_anchor(&menu.owner, parent.offset, self.options.direction)
+                else {
+                    self.retire_menus(depth, true, w, cx);
+                    break;
+                };
+                anchor = bounds(row);
+            }
+            if self.prepare_panel(route, anchor, client, w).is_none() {
+                self.retire_menus(depth, true, w, cx);
+                break;
+            }
+        }
+        for (depth, menu) in self.surfaces.menus.iter().enumerate() {
+            let frame = menu.frame.as_ref().unwrap();
+            let mut panel = self.menu_panel(menu, frame, w, cx).into_any_element();
+            panel.layout_as_root(frame.card.size.map(AvailableSpace::Definite), w, cx);
+            w.defer_draw(panel, frame.card.origin, 3 + depth, None);
+        }
+    }
+
     fn prepare_panel(
         &mut self,
         route: (u64, u64),
         anchor: BoxPx,
         client: BoxPx,
         w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, BoxPx)> {
+    ) -> Option<()> {
+        let depth = self.menu_depth(route)?;
+        let child = self.surfaces.menus.get(depth + 1).map(|m| m.owner.clone());
         let menu = self.live_menu(route)?;
         let owner = menu.owner.clone();
         if menu
@@ -80,12 +115,13 @@ impl Ribbon {
                 anchor: logical(anchor),
                 client: logical(client),
                 direction: self.options.direction,
-                kind: PopupKind::Below,
+                kind: if depth == 0 {
+                    PopupKind::Below
+                } else {
+                    PopupKind::Submenu
+                },
             };
-            let Some((layout, nodes)) = self.measure_dropdown(&owner, popup, w) else {
-                self.close_menu(w, cx);
-                return None;
-            };
+            let (layout, nodes) = self.measure_dropdown(&owner, popup, w)?;
             let card = bounds(layout.placement.card);
             let menu = self.live_menu(route)?;
             let scale = w.scale_factor();
@@ -112,11 +148,13 @@ impl Ribbon {
         let l = &frame.layout;
         let mut next = menu.offset;
         if menu.reveal
-            && let Some(i) = menu.index(w)
+            && let Some(id) = child
+                .as_ref()
+                .or_else(|| menu.index(w).map(|i| &menu.rows[i].0))
             && let Some(line) = l
                 .lines
                 .iter()
-                .find(|line| matches!(&line.kind, MenuLineKind::Row(id) if id==&menu.rows[i].0))
+                .find(|line| matches!(&line.kind, MenuLineKind::Row(row) if row==id))
         {
             let row = line.bounds;
             next = next
@@ -124,12 +162,7 @@ impl Ribbon {
                 .min(row.top);
         }
         menu.scroll(next);
-        let menu = self.surfaces.menu.as_ref()?;
-        let frame = menu.frame.as_ref()?;
-        Some((
-            self.menu_panel(menu, frame, w, cx).into_any_element(),
-            frame.card,
-        ))
+        Some(())
     }
 
     // Resolve the actual clipped location after docking, panning and any
@@ -141,12 +174,11 @@ impl Ribbon {
             move |rect, w, a| {
                 let client = BoxPx::new(Default::default(), w.viewport_size());
                 let anchor = rect.intersect(&w.content_mask().bounds).intersect(&client);
-                if let Ok(Some((mut panel, card))) =
-                    owner.update(a, |r, cx| r.prepare_panel(route, anchor, client, w, cx))
-                {
-                    panel.layout_as_root(card.size.map(AvailableSpace::Definite), w, a);
-                    w.defer_draw(panel, card.origin, 3, None);
-                }
+                let _ = owner.update(a, |r, cx| {
+                    if r.surfaces.epoch() == Some(route.1) && r.generation == route.0 {
+                        r.paint_menus(anchor, client, w, cx);
+                    }
+                });
             },
             |_, _, _, _| {},
         )
@@ -157,7 +189,7 @@ impl Ribbon {
     }
 
     pub(crate) fn menu_motion(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(menu) = self.surfaces.menu.as_mut() else {
+        let Some(menu) = self.surfaces.menus.iter_mut().find(|m| m.gesture.is_some()) else {
             return;
         };
         if e.pressed_button != Some(MouseButton::Left) {
@@ -196,6 +228,19 @@ impl Ribbon {
     fn menu_panel(&self, menu: &Open, frame: &Frame, w: &Window, cx: &Context<Self>) -> Control {
         let route = (self.generation, menu.epoch);
         let key = Target::Placement(menu.owner.clone());
+        let name = self
+            .view
+            .nodes
+            .get(&key)
+            .or_else(|| {
+                self.surfaces
+                    .menus
+                    .iter()
+                    .find_map(|m| m.frame.as_ref()?.nodes.rows.get(&key))
+            })
+            .unwrap()
+            .name
+            .clone();
         let public = self.options.ids.node("menu", menu.owner.as_str());
         let l = &frame.layout;
         let card = Rect::new(0., 0., l.placement.card.width, l.placement.card.height);
@@ -210,7 +255,7 @@ impl Ribbon {
             .rounded(px(m.card.radius))
             .accessibility_id(public)
             .role(Role::Menu)
-            .aria_label(self.view.nodes[&key].name.clone())
+            .aria_label(name)
             .track_focus(&menu.panel)
             .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .on_scroll(cx.listener(move |r, e: &gpui::ScrollEvent, w, cx| {
@@ -235,7 +280,7 @@ impl Ribbon {
                     .border_color(ink(c.border)),
             );
         if let Some(rect) = l.heading {
-            let heading = &frame.nodes[&key];
+            let heading = &frame.nodes.rows[&key];
             // Layout gives the text box. Paint its padding too, including the
             // area over the scrollbar, without covering the outer card inset.
             let padding = m.heading_padding;
@@ -275,103 +320,33 @@ impl Ribbon {
         let mut rows = self.place(vp, card).overflow_hidden();
         for line in &l.lines {
             let rect = line.bounds;
-            let MenuLineKind::Row(id) = &line.kind else {
-                rows = rows.child(self.place(rect, content).bg(ink(c.border)));
+            if let MenuLineKind::Section(id) = &line.kind {
+                let (name, face) = &frame.nodes.extra.sections[id];
+                let mut heading = Control::new(
+                    self.place(rect, content)
+                        .id(format!("section/{}", id.as_str()))
+                        .role(Role::Heading)
+                        .aria_label(name.clone())
+                        .bg(ink(c.heading_background))
+                        .rounded(px(m.row_radius))
+                        .child(
+                            self.face_label(face, line.title.unwrap(), rect, metrics.font)
+                                .font_weight(crate::presentation::MENU_HEADING_WEIGHT)
+                                .text_color(ink(c.heading_text))
+                                .when(rtl, |d| d.text_right())
+                                .when(!rtl, |d| d.text_left()),
+                        ),
+                    true,
+                );
+                heading.menu_clip = Some(clip);
+                rows = rows.child(heading.snap_edges());
                 continue;
-            };
-            let node = &frame.nodes[&Target::Placement(id.clone())];
-            let state = self.session.placement_state(id).unwrap();
-            let mut row = self
-                .place(rect, content)
-                .id(format!("{}/{}", node.element, menu.epoch))
-                .accessibility_id(node.id.clone())
-                .role(if state.checked.is_some() {
-                    Role::MenuItemCheckBox
-                } else {
-                    Role::MenuItem
-                })
-                .aria_label(node.name.clone())
-                .opacity(self.options.theme.control_opacity(state.enabled))
-                .text_color(ink(c.title))
-                .rounded(px(m.row_radius))
-                .child(
-                    self.face_label(&node.face, line.title.unwrap(), rect, metrics.font)
-                        .when(rtl, |d| d.text_right())
-                        .when(!rtl, |d| d.text_left()),
-                );
-            if let Some(on) = state.checked {
-                row = row
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                    .when(on, |d| d.bg(ink(c.checked)));
             }
-            if let Some(icon) = line.icon
-                && let PlacementRef::MenuRow(item) =
-                    self.session.definition().resolve(id).unwrap().placement
-                && let Some(path) = item.icon.as_ref().and_then(|key| self.icons.menu(key))
-            {
-                row = row.child(
-                    self.place(icon, rect)
-                        .child(svg().path(path.clone()).size_full()),
-                );
-            }
-            if let Some((_, h)) = menu.rows.iter().find(|(item, _)| item == id) {
-                let owner = cx.weak_entity();
-                let direct = owner.clone();
-                let focus_owner = owner.clone();
-                let pressed = id.clone();
-                let click = id.clone();
-                let invoke = id.clone();
-                let focus = id.clone();
-                let held = matches!(&menu.gesture,Some(Gesture::Row(item,_)) if item==id);
-                let hover = if held {
-                    c.pressed
-                } else if state.checked == Some(true) {
-                    c.checked_hover
-                } else {
-                    c.active_hover
-                };
-                row = row
-                    .track_focus(h)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(ink(hover)))
-                    .focus_visible(move |s| {
-                        s.border(px(metrics.focus_width)).border_color(ink(c.title))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |r, e: &gpui::MouseDownEvent, w, cx| {
-                            if let Some(menu) = r.live_menu(route)
-                                && let Some((_, h)) =
-                                    menu.rows.iter().find(|(id, _)| id == &pressed)
-                            {
-                                menu.gesture = Some(Gesture::Row(pressed.clone(), e.position.y));
-                                w.focus(h, cx);
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .on_click(move |e, w, a| {
-                        Self::invoke_row(
-                            &owner,
-                            route,
-                            &click,
-                            matches!(e, ClickEvent::Mouse(_)),
-                            w,
-                            a,
-                        );
-                    })
-                    .on_a11y_action(Action::Click, move |_, w, a| {
-                        Self::invoke_row(&direct, route, &invoke, false, w, a);
-                    })
-                    .on_a11y_action(Action::Focus, move |_, w, a| {
-                        let _ = focus_owner.update(a, |r, cx| r.focus_row(route, &focus, w, cx));
-                    });
+            if matches!(line.kind, MenuLineKind::Row(_)) {
+                rows = rows.child(self.menu_row(menu, frame, line, content, clip, cx));
             } else {
-                row = row.on_a11y_action(Action::Click, |_, _, _| {});
+                rows = rows.child(self.place(rect, content).bg(ink(c.border)));
             }
-            let mut control = Control::new(row, state.enabled);
-            control.menu_clip = Some(clip);
-            rows = rows.child(control);
         }
         panel = panel.child(rows);
         if let Some(bar) = l.scrollbar

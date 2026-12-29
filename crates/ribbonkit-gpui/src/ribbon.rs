@@ -140,6 +140,7 @@ impl Ribbon {
             arrangements: self.strip.arrangements() + self.body.arrangements(),
             handles: self.handles.len()
                 + self.arrows.len()
+                + self.surfaces.handles()
                 + usize::from(self.minimize.toggle.is_some()),
             body_clipped: self.body_visible() && self.body.clipped(),
             ..stats

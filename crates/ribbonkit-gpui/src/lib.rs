@@ -22,7 +22,7 @@ mod viewport;
 
 pub use fitting::RibbonFit;
 pub use minimized::MinimizedChanged;
-pub use resources::{OptionsError, RibbonOptions, RibbonResources, ScrollAction};
+pub use resources::{MenuFace, OptionsError, RibbonOptions, RibbonResources, ScrollAction};
 pub use ribbon::{Ribbon, RibbonDiagnostics, SelectionChanged};
 pub use ribbonkit_themes::SplitPart;
 pub use viewport::{ScrollPosition, ScrollState};

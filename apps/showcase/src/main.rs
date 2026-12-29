@@ -429,6 +429,7 @@ fn main() {
         Some("--capture") => return capture::run(capture::Set::Default),
         Some("--capture-foundation") => return capture::run(capture::Set::Foundation),
         Some("--capture-split") => return capture::run(capture::Set::Split),
+        Some("--capture-branches") => return capture::run(capture::Set::Branches),
         Some("--capture-menu") => return capture::run(capture::Set::Menu),
         Some("--capture-popup") => return capture::run(capture::Set::Popup),
         _ => {}

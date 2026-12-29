@@ -85,6 +85,28 @@ impl Language {
                 .text("group.splits", "Tombol terpisah")
                 .text("view.guides", "Tampilkan panduan")
                 .text("view.grid", "Garis kisi")
+                .text("paste.heading", "Opsi tempel")
+                .text("paste.special", "Spesial")
+                .text("paste.picture", "Sebagai gambar")
+                .text("paste.format", "Format")
+                .text("paste.original", "Dari sumber")
+                .text("paste.match", "Ikuti tujuan")
+                .text(
+                    "paste.source.help",
+                    "Pertahankan fon, warna dan spasi paragraf asli.",
+                )
+                .text(
+                    "paste.palette.help",
+                    "Gunakan warna biru, hijau kebiruan dan emas dari dokumen ini.",
+                )
+                .text(
+                    "edit.paste_source",
+                    "Pertahankan pemformatan sumber dan gaya paragraf asli",
+                )
+                .text("edit.paste_theme", "Gunakan warna dokumen")
+                .text("edit.paste_link", "Tempel tautan")
+                .text("edit.paste_png", "Gambar bitmap")
+                .text("edit.paste_svg", "Gambar vektor")
                 .text("edit.paste_text", "Tempel teks saja")
                 .text("view.guide_options", "Pengaturan panduan")
                 .text("view.grid_options", "Pengaturan kisi")
@@ -194,7 +216,16 @@ impl Language {
         } else {
             strings
         };
+        use ribbonkit_themes::Rgb;
         strings
+            .menu_slot(
+                "document.colors",
+                ribbonkit_gpui::MenuFace::Swatches(vec![
+                    Rgb(40, 94, 180),
+                    Rgb(0, 146, 138),
+                    Rgb(230, 166, 50),
+                ]),
+            )
             .icon("bold.svg", "editor/bold.svg")
             .icon("compact-bold.svg", "editor/bold.svg")
             .icon("paste.svg", "editor/paste.svg")

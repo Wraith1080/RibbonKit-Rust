@@ -95,6 +95,78 @@ fn controls_tab(commands: &mut Vec<Command>) -> Tab {
     tab
 }
 
+fn paste_menu() -> ribbonkit_core::Menu {
+    use ribbonkit_core::{Label, LogicalLength, Menu, MenuAction, MenuEntry, MenuRow, MenuSlot};
+    let label = |key: &str, text: &str| {
+        let mut label = Label::new(text);
+        label.localization_key = Some(key.into());
+        label
+    };
+    let branch = |id: &str, text: &str, menu: Menu| {
+        MenuRow::new(
+            id,
+            MenuAction::Branch {
+                label: label(id, text),
+                menu,
+            },
+        )
+    };
+    let slot = |key: &str| MenuSlot {
+        key: key.into(),
+        width: LogicalLength::new(48.).unwrap(),
+        height: LogicalLength::new(18.).unwrap(),
+    };
+    let mut rich = MenuRow::command("paste.source", "edit.paste_source");
+    rich.large_icon = Some("brush.svg".into());
+    rich.help = Some(label(
+        "paste.source.help",
+        "Keep the original fonts, colors and paragraph spacing.",
+    ));
+    let mut palette = MenuRow::command("paste.palette", "edit.paste_theme");
+    palette.slot = Some(slot("document.colors"));
+    palette.help = Some(label(
+        "paste.palette.help",
+        "Use the blue, teal and gold colors from this document.",
+    ));
+    let mut plain = MenuRow::command("paste.plain", "edit.paste_text");
+    // No registered face. The accessible text action is still usable.
+    plain.slot = Some(slot("optional.preview"));
+    let format = Menu::new([
+        MenuEntry::Section {
+            id: "source".into(),
+            label: label("paste.original", "From the source"),
+        },
+        rich.into(),
+        MenuEntry::Section {
+            id: "destination".into(),
+            label: label("paste.match", "Match destination"),
+        },
+        palette.into(),
+        plain.into(),
+    ]);
+    let special = Menu::new([
+        branch("paste.format", "Format", format).into(),
+        MenuRow::command("paste.link", "edit.paste_link").into(),
+        MenuRow::command("paste.text", "edit.paste_text").into(),
+    ]);
+    let mut menu = Menu::new([
+        branch("paste.special", "Special", special).into(),
+        branch(
+            "paste.picture",
+            "As picture",
+            Menu::new([
+                MenuRow::command("paste.png", "edit.paste_png").into(),
+                MenuRow::command("paste.svg", "edit.paste_svg").into(),
+            ]),
+        )
+        .into(),
+        MenuEntry::Separator,
+        MenuRow::command("split.paste.options", "edit.paste_text").into(),
+    ]);
+    menu.heading = Some(label("paste.heading", "Paste options"));
+    menu
+}
+
 fn split_group(commands: &mut Vec<Command>) -> Group {
     use ribbonkit_core::{Menu, MenuRow, SplitLayout};
     let mut group = Group::new("group.splits", "Split buttons");
@@ -104,6 +176,19 @@ fn split_group(commands: &mut Vec<Command>) -> Group {
     for (id, label, kind) in [
         ("view.guides", "Show guides", CommandKind::Toggle),
         ("view.grid", "Gridlines", CommandKind::Toggle),
+        (
+            "edit.paste_source",
+            "Keep source formatting and preserve paragraph styles",
+            CommandKind::Action,
+        ),
+        (
+            "edit.paste_theme",
+            "Use document colors",
+            CommandKind::Action,
+        ),
+        ("edit.paste_link", "Paste link", CommandKind::Action),
+        ("edit.paste_png", "Bitmap image", CommandKind::Action),
+        ("edit.paste_svg", "Vector image", CommandKind::Action),
         ("edit.paste_text", "Paste text only", CommandKind::Action),
         ("view.guide_options", "Guide settings", CommandKind::Action),
         ("view.grid_options", "Grid settings", CommandKind::Action),
@@ -133,7 +218,11 @@ fn split_group(commands: &mut Vec<Command>) -> Group {
             SplitLayout::Horizontal,
         ),
     ] {
-        let menu = Menu::new([MenuRow::command(format!("{id}.options"), secondary).into()]);
+        let menu = if id == "split.paste" {
+            paste_menu()
+        } else {
+            Menu::new([MenuRow::command(format!("{id}.options"), secondary).into()])
+        };
         let mut item = Placement::split_with_layout(id, primary, menu, layout);
         item.icon = Some(icon.into());
         if layout == SplitLayout::Vertical {
@@ -413,7 +502,8 @@ impl Foundation {
         };
         self.ribbon
             .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
-        let controls = scene.contains("-menu-") || scene.contains("-split-");
+        let controls =
+            scene.contains("-menu-") || scene.contains("-split-") || scene.contains("-branch-");
         for (option, expected) in [
             (
                 Setting::Adaptive,

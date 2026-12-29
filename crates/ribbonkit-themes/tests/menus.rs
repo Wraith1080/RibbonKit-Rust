@@ -586,3 +586,39 @@ fn paired_washes_follow_part_eligibility_and_preserve_check() {
         assert_eq!(open.arrow, Some(theme.colors().pressed));
     }
 }
+
+#[test]
+fn scrolled_branch_uses_the_visible_row_after_gap_rounding_and_rtl_flip() {
+    let s = session(vec![Placement::drop_down(
+        "options",
+        "Options",
+        Menu::new([
+            MenuRow::command("first", "paste").into(),
+            MenuRow::branch("branch", "More", rows()).into(),
+        ]),
+    )]);
+    for (scale, gap) in [(1.25, 1.6), (1.5, 2.)] {
+        let m = metrics(Compact);
+        let mut p = anchor();
+        p.direction = Rtl;
+        p.anchor = Rect::new(8., 10., 20., 22.);
+        let panel = m
+            .measure_menu(&s, &"options".into(), p, scale, &mut Host::default())
+            .unwrap()
+            .unwrap();
+        let id = "branch".into();
+        let start = 32. + gap;
+        let visible = panel.row_anchor(&id, start + 12., Rtl).unwrap();
+        assert!((visible.height - 20.).abs() < 0.001);
+        assert_eq!(visible.top, panel.placement.card.top + panel.viewport.top);
+        let child = PopupAnchor {
+            anchor: visible,
+            kind: PopupKind::Submenu,
+            ..p
+        }
+        .place(Size::new(210., 96.), m.menu().card.shadow_margin)
+        .unwrap();
+        assert_eq!(child.card.start, visible.start + visible.width);
+        assert!(panel.row_anchor(&id, start + 32., Rtl).is_none());
+    }
+}

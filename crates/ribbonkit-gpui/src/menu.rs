@@ -1,40 +1,23 @@
 //! One capture decision per mount. An overlay can extend outside both ancestors.
 mod panel;
+mod row;
 #[cfg(test)]
 mod tests;
 
-use crate::{Ribbon, presentation::Node};
+use crate::{Ribbon, presentation::MenuNodes};
 use gpui::{App, Bounds, Context, FocusHandle, Pixels, Point, Subscription, Window};
-use ribbonkit_core::{Dismissal, Input, MenuEntry, PlacementId, RibbonSession, Target};
+use ribbonkit_core::{Dismissal, Input, MAX_MENU_DEPTH, PlacementId, RibbonSession, Target};
 use ribbonkit_themes::layout::MenuLayout;
 use std::collections::HashMap;
 
 type BoxPx = Bounds<Pixels>;
 
-pub(super) fn supported(session: &RibbonSession, id: &PlacementId) -> bool {
-    session
-        .definition()
-        .resolve(id)
-        .and_then(|r| r.placement.menu())
-        .is_some_and(|m| {
-            m.entries.iter().all(|entry| match entry {
-                MenuEntry::Separator => true,
-                MenuEntry::Row(row) => {
-                    row.menu().is_none()
-                        && row.help.is_none()
-                        && row.slot.is_none()
-                        && row.large_icon.is_none()
-                }
-                _ => false,
-            })
-        })
-}
-
 #[derive(Default)]
 pub(super) struct Surfaces {
     pub temporary: Option<(BoxPx, BoxPx)>,
     next: u64,
-    menu: Option<Open>,
+    menus: Vec<Open>,
+    keys: Option<Subscription>,
 }
 
 struct Open {
@@ -50,7 +33,6 @@ struct Open {
     offset: f32,
     frame: Option<Frame>,
     gesture: Option<Gesture>,
-    _keys: Subscription,
 }
 
 struct Frame {
@@ -59,7 +41,7 @@ struct Frame {
     anchor: BoxPx,
     card: BoxPx,
     layout: MenuLayout,
-    nodes: HashMap<Target, Node>,
+    nodes: MenuNodes,
 }
 
 enum Gesture {
@@ -69,21 +51,36 @@ enum Gesture {
 }
 
 impl Surfaces {
+    pub fn handles(&self) -> usize {
+        self.menus.iter().map(|menu| 1 + menu.rows.len()).sum()
+    }
+
     pub fn cancel(&mut self) -> bool {
-        self.menu.as_mut().and_then(|m| m.gesture.take()).is_some()
+        self.menus.iter_mut().any(|m| m.gesture.take().is_some())
     }
 
     pub fn focused(&self, w: &Window) -> bool {
-        self.menu.as_ref().is_some_and(|m| m.focused(w))
+        self.menus.iter().any(|m| m.focused(w))
     }
 
     pub fn row(&self, w: &Window) -> Option<Target> {
-        let m = self.menu.as_ref()?;
-        Some(Target::Placement(m.rows[m.index(w)?].0.clone()))
+        self.menus
+            .iter()
+            .rev()
+            .find_map(|m| Some(Target::Placement(m.rows[m.index(w)?].0.clone())))
     }
 
     pub fn epoch(&self) -> Option<u64> {
-        self.menu.as_ref().map(|m| m.epoch)
+        self.menus.first().map(|m| m.epoch)
+    }
+
+    fn truncate(&mut self, depth: usize) {
+        while self.menus.len() > depth {
+            self.menus.pop();
+        }
+        if depth == 0 {
+            self.keys = None;
+        }
     }
 }
 
@@ -139,7 +136,7 @@ impl Open {
 
 #[derive(PartialEq, Debug)]
 enum Hit {
-    Menu,
+    Menu(usize),
     Group,
     Body,
     Outside,
@@ -147,10 +144,14 @@ enum Hit {
 
 impl Ribbon {
     fn hit_surface(&self, p: Point<Pixels>) -> Hit {
-        if let Some(frame) = self.surfaces.menu.as_ref().and_then(|m| m.frame.as_ref())
-            && (frame.card.contains(&p) || frame.anchor.contains(&p))
-        {
-            return Hit::Menu;
+        // A child can overlap any ancestor after edge flipping. Its card
+        // wins, then its opener (so the matching click can toggle it closed).
+        for (depth, menu) in self.surfaces.menus.iter().enumerate().rev() {
+            if let Some(f) = &menu.frame
+                && (f.card.contains(&p) || f.anchor.contains(&p))
+            {
+                return Hit::Menu(depth);
+            }
         }
         if self
             .groups
@@ -179,7 +180,8 @@ impl Ribbon {
     ) {
         self.cancel_press(cx);
         let hit = self.hit_surface(p);
-        if hit == Hit::Menu {
+        if let Hit::Menu(depth) = hit {
+            self.retire_menus(depth + 1, true, w, cx);
             return;
         }
         self.dismiss_menu(hit != Hit::Outside, w, cx);
@@ -192,9 +194,14 @@ impl Ribbon {
         }
     }
 
-    /// The placement owning the currently open list, if any.
+    /// The ribbon placement owning the root menu, even inside a branch.
     pub fn open_menu_id(&self) -> Option<&PlacementId> {
-        self.surfaces.menu.as_ref().map(|m| &m.owner)
+        self.surfaces.menus.first().map(|m| &m.owner)
+    }
+
+    /// Open menu owners from the ribbon placement to the deepest branch.
+    pub fn menu_path(&self) -> impl ExactSizeIterator<Item = &PlacementId> {
+        self.surfaces.menus.iter().map(|m| &m.owner)
     }
 
     pub(super) fn dropdown(&self, target: &Target) -> bool {
@@ -207,8 +214,7 @@ impl Ribbon {
             .is_ok_and(|s| s.is_some_and(|s| s.visible && s.enabled))
     }
 
-    /// Open a mounted dropdown and focus the first eligible row. Geometry is
-    /// revalidated in prepaint, including after clipping or a client resize.
+    /// Open a mounted dropdown, split menu or eligible branch of an open menu.
     pub fn open_menu(&mut self, id: &PlacementId, w: &mut Window, cx: &mut Context<Self>) -> bool {
         self.show_menu(id, false, w, cx)
     }
@@ -221,79 +227,76 @@ impl Ribbon {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = Target::Placement(id.clone());
-        if self.suspended
-            || !self.handles.contains_key(&key)
-            || !self.menu_enabled(id)
-            || self.open_menu_id() == Some(id)
+        if self.suspended || !self.menu_enabled(id) || self.menu_path().any(|open| open == id) {
+            return false;
+        }
+        let depth = if self.handles.contains_key(&key) {
+            0
+        } else if let Some(parent) = self
+            .surfaces
+            .menus
+            .iter()
+            .position(|m| m.rows.iter().any(|(row, _)| row == id))
         {
+            parent + 1
+        } else {
+            return false;
+        };
+        if depth >= MAX_MENU_DEPTH {
             return false;
         }
         self.cancel_press(cx);
-        self.dismiss_menu(false, w, cx);
-        if self.surface(&key).is_none() {
-            self.close_flyout(false, w, cx);
+        self.retire_menus(depth, false, w, cx);
+        if depth == 0 {
+            if self.surface(&key).is_none() {
+                self.close_flyout(false, w, cx);
+            }
+            self.viewport_for(&key).interrupt();
+        } else {
+            self.surfaces.menus[depth - 1].reveal = true;
         }
-        self.viewport_for(&key).interrupt();
         self.surfaces.next = self.surfaces.next.wrapping_add(1);
         let epoch = self.surfaces.next;
-        let owner = cx.weak_entity();
-        let window = w.window_handle();
-        let keys = cx.intercept_keystrokes(move |event, w, a| {
-            let k = &event.keystroke;
-            let m = k.modifiers;
-            if window != w.window_handle()
-                || m.control
-                || m.platform
-                || m.alt
-                || m.function
-                || (m.shift && k.key != "tab")
-            {
-                return;
-            }
-            let _ = owner.update(a, |r, cx| {
-                let Some(menu) = r
-                    .surfaces
-                    .menu
-                    .as_mut()
-                    .filter(|menu| menu.epoch == epoch && menu.focused(w))
-                else {
+        if depth == 0 {
+            // A single listener per chain prevents the same key from reaching
+            // a newly exposed parent as a child is removed.
+            let owner = cx.weak_entity();
+            let window = w.window_handle();
+            self.surfaces.keys = Some(cx.intercept_keystrokes(move |event, w, a| {
+                let k = &event.keystroke;
+                let m = k.modifiers;
+                if window != w.window_handle()
+                    || m.control
+                    || m.platform
+                    || m.alt
+                    || m.function
+                    || (m.shift && k.key != "tab")
+                {
                     return;
-                };
-                let n = menu.rows.len().max(1);
-                let i = menu.index(w).unwrap_or(0);
-                let next = match k.key.as_str() {
-                    "escape" => {
-                        if !r.cancel_press(cx) {
-                            r.close_menu(w, cx);
-                        }
+                }
+                let _ = owner.update(a, |r, cx| {
+                    if r.surfaces.epoch() == Some(epoch) && r.menu_key(&k.key, m.shift, w, cx) {
                         cx.stop_propagation();
-                        return;
                     }
-                    "home" => 0,
-                    "end" => n - 1,
-                    "up" => (i + n - 1) % n,
-                    "tab" if m.shift => (i + n - 1) % n,
-                    "down" | "tab" => (i + 1) % n,
-                    _ => return,
-                };
-                menu.enter(next, w, cx);
-                cx.notify();
-                cx.stop_propagation();
-            });
-        });
+                });
+            }));
+        }
         let mut menu = Open {
             owner: id.clone(),
             return_to_arrow: self.arrows.get(&key).is_some_and(|h| h.is_focused(w)),
             epoch,
             body: self.temporary_epoch(),
-            group: self.surface(&key).map(|f| f.epoch),
+            group: self
+                .surfaces
+                .menus
+                .first()
+                .map_or_else(|| self.surface(&key).map(|f| f.epoch), |m| m.group),
             rows: vec![],
             panel: cx.focus_handle(),
             reveal: true,
             offset: 0.,
             frame: None,
             gesture: None,
-            _keys: keys,
         };
         menu.refresh(&self.session, w, cx);
         menu.enter(
@@ -305,12 +308,62 @@ impl Ribbon {
             w,
             cx,
         );
-        self.surfaces.menu = Some(menu);
+        self.surfaces.menus.push(menu);
         cx.notify();
         true
     }
 
-    /// Close one menu, returning owned focus to the dropdown.
+    fn menu_key(&mut self, key: &str, shift: bool, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(depth) = self.surfaces.menus.iter().rposition(|m| m.focused(w)) else {
+            return false;
+        };
+        let menu = &self.surfaces.menus[depth];
+        let n = menu.rows.len().max(1);
+        let i = menu.index(w).unwrap_or(0);
+        let rtl = self.options.direction == ribbonkit_themes::Direction::Rtl;
+        let next = match key {
+            "escape" => {
+                if !self.cancel_press(cx) {
+                    self.retire_menus(self.surfaces.menus.len() - 1, true, w, cx);
+                }
+                return true;
+            }
+            "left" | "right" if (key == "left") == rtl => {
+                if let Some((id, _)) = menu.rows.get(i) {
+                    self.open_menu(&id.clone(), w, cx);
+                }
+                return true;
+            }
+            "left" | "right" => {
+                if depth > 0 {
+                    self.retire_menus(depth, true, w, cx);
+                }
+                return true;
+            }
+            "tab" if n == 1 => {
+                // A singleton or disabled list has nowhere else to cycle.
+                self.close_menu(w, cx);
+                if shift {
+                    w.focus_prev(cx);
+                } else {
+                    w.focus_next(cx);
+                }
+                return true;
+            }
+            "home" => 0,
+            "end" => n - 1,
+            "up" => (i + n - 1) % n,
+            "tab" if shift => (i + n - 1) % n,
+            "down" | "tab" => (i + 1) % n,
+            _ => return false,
+        };
+        self.retire_menus(depth + 1, false, w, cx);
+        self.surfaces.menus[depth].enter(next, w, cx);
+        cx.notify();
+        true
+    }
+
+    /// Dismiss the entire chain and return owned focus to its ribbon opener.
     pub fn close_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         self.dismiss_menu(true, w, cx)
     }
@@ -321,18 +374,45 @@ impl Ribbon {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(menu) = self.surfaces.menu.take() else {
+        self.retire_menus(0, restore, w, cx)
+    }
+
+    fn retire_menus(
+        &mut self,
+        depth: usize,
+        restore: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let menus = &self.surfaces.menus;
+        if depth >= menus.len() {
             return false;
-        };
-        if menu.focused(w) {
-            let key = Target::Placement(menu.owner);
-            let arrow = self.arrows.get(&key).filter(|_| menu.return_to_arrow);
-            if restore && let Some(h) = arrow.or_else(|| self.handles.get(&key)) {
+        }
+        let menu = &menus[depth];
+        if menus[depth..].iter().any(|m| m.focused(w)) {
+            let key = Target::Placement(menu.owner.clone());
+            let handle = if depth == 0 {
+                self.arrows
+                    .get(&key)
+                    .filter(|_| menu.return_to_arrow)
+                    .or_else(|| self.handles.get(&key))
+            } else {
+                let parent = &menus[depth - 1];
+                Some(
+                    parent
+                        .rows
+                        .iter()
+                        .find(|(id, _)| id == &menu.owner)
+                        .map_or(&parent.panel, |(_, h)| h),
+                )
+            };
+            if restore && let Some(h) = handle {
                 w.focus(h, cx);
             } else {
                 w.blur(cx);
             }
         }
+        self.surfaces.truncate(depth);
         cx.notify();
         true
     }
@@ -343,33 +423,43 @@ impl Ribbon {
         w: &mut Window,
         cx: &mut App,
     ) {
-        let Some(menu) = &self.surfaces.menu else {
+        let Some(root) = self.surfaces.menus.first() else {
             return;
         };
-        let key = Target::Placement(menu.owner.clone());
+        let key = Target::Placement(root.owner.clone());
         if !self.handles.contains_key(&key)
-            || !self.menu_enabled(&menu.owner)
-            || menu.body != self.temporary_epoch()
-            || menu.group != self.surface(&key).map(|f| f.epoch)
+            || root.body != self.temporary_epoch()
+            || root.group != self.surface(&key).map(|f| f.epoch)
+            || !self.menu_enabled(&root.owner)
         {
-            // Let normal sibling repair see the disappearing owner's focus.
-            if menu.focused(w)
+            if self.surfaces.focused(w)
                 && let Some(h) = old.get(&key).or_else(|| self.handles.get(&key))
             {
                 w.focus(h, cx);
             }
-            self.surfaces.menu = None;
-        } else if let Some(menu) = &mut self.surfaces.menu {
-            menu.refresh(&self.session, w, cx);
+            self.surfaces.truncate(0);
+            return;
+        }
+        for depth in 0..self.surfaces.menus.len() {
+            if depth > 0 && !self.menu_enabled(&self.surfaces.menus[depth].owner) {
+                let owned = self.surfaces.menus[depth..].iter().any(|m| m.focused(w));
+                self.surfaces.truncate(depth);
+                if owned {
+                    self.surfaces.menus[depth - 1].enter(0, w, cx);
+                }
+                break;
+            }
+            self.surfaces.menus[depth].refresh(&self.session, w, cx);
         }
     }
 
     pub(super) fn row_route(&self, id: &PlacementId) -> Option<(u64, u64)> {
-        let menu = self.surfaces.menu.as_ref()?;
-        menu.rows
+        let menu = self
+            .surfaces
+            .menus
             .iter()
-            .any(|(row, _)| row == id)
-            .then_some((self.generation, menu.epoch))
+            .find(|m| m.rows.iter().any(|(row, _)| row == id))?;
+        Some((self.generation, menu.epoch))
     }
 
     pub(super) fn focus_row(
@@ -379,10 +469,14 @@ impl Ribbon {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(menu) = self.live_menu(route)
-            && let Some(i) = menu.rows.iter().position(|(row, _)| row == id)
+        if let Some(depth) = self.menu_depth(route)
+            && let Some(i) = self.surfaces.menus[depth]
+                .rows
+                .iter()
+                .position(|(row, _)| row == id)
         {
-            menu.enter(i, w, cx);
+            self.retire_menus(depth + 1, false, w, cx);
+            self.surfaces.menus[depth].enter(i, w, cx);
             cx.notify();
             return true;
         }
@@ -405,18 +499,34 @@ impl Ribbon {
             if mouse && !matches!(menu.gesture.take(), Some(Gesture::Row(ref pressed, _)) if pressed == id) {
                 return None;
             }
+            if r.menu_enabled(id) {
+                if let Some(depth) = r.surfaces.menus.iter().position(|m| &m.owner == id) {
+                    r.retire_menus(depth, true, w, cx);
+                } else {
+                    r.open_menu(id, w, cx);
+                }
+                return None;
+            }
             let result = r.session.dispatch(Input::Activate(id.clone())).ok()?;
             cx.notify();
-            Some((result.activation?, r.sink.clone()))
+            // A host may replace a descendant during delivery while keeping
+            // the root and the invoking row alive. Only close the same chain.
+            let opening = r.surfaces.menus.last()?.epoch;
+            Some((result.activation?, r.sink.clone(), opening))
         });
-        let Ok(Some((activation, sink))) = delivery else {
+        let Ok(Some((activation, sink, opening))) = delivery else {
             return false;
         };
         let dismiss = activation.dismissal == Dismissal::CloseAncestors;
         sink(activation, w, a);
         if dismiss {
             let _ = entity.update(a, |r, cx| {
-                let Some(menu) = r.live_menu(route) else {
+                let Some(menu) = r
+                    .surfaces
+                    .menus
+                    .last()
+                    .filter(|m| m.epoch == opening && r.generation == route.0)
+                else {
                     return;
                 };
                 let (body, group) = (menu.body, menu.group);
@@ -431,10 +541,15 @@ impl Ribbon {
         true
     }
 
-    fn live_menu(&mut self, (generation, epoch): (u64, u64)) -> Option<&mut Open> {
-        self.surfaces
-            .menu
-            .as_mut()
-            .filter(|m| m.epoch == epoch && self.generation == generation && !self.suspended)
+    fn menu_depth(&self, (generation, epoch): (u64, u64)) -> Option<usize> {
+        if self.generation != generation || self.suspended {
+            return None;
+        }
+        self.surfaces.menus.iter().position(|m| m.epoch == epoch)
+    }
+
+    fn live_menu(&mut self, route: (u64, u64)) -> Option<&mut Open> {
+        let depth = self.menu_depth(route)?;
+        self.surfaces.menus.get_mut(depth)
     }
 }

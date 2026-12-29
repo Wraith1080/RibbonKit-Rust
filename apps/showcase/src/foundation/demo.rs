@@ -226,6 +226,7 @@ impl Demo {
                         .apply(
                             [
                                 Update::Enabled(Target::Placement("select.objects".into()), false),
+                                Update::Enabled(Target::Placement("paste.link".into()), false),
                                 Update::Visible(Target::Placement("select.hidden".into()), false),
                             ],
                             window,

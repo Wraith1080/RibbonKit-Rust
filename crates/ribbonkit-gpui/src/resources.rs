@@ -24,6 +24,16 @@ impl ScrollAction {
     }
 }
 
+/// Decorative content for a measured menu slot. The surrounding row owns all
+/// input, focus and accessibility. Describe meaningful colors in the row label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuFace {
+    /// One to eight samples, in logical order.
+    Swatches(Vec<ribbonkit_themes::Rgb>),
+    /// A host icon key registered with RibbonResources::icon.
+    Icon(String),
+}
+
 /// Host-owned translations and trusted, versioned SVG asset paths.
 /// Empty overrides fall back to the authored content.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,6 +46,7 @@ pub struct RibbonResources {
     scroll_names: HashMap<ScrollAction, SharedString>,
     minimize_names: [Option<SharedString>; 2],
     icons: HashMap<String, SharedString>,
+    slots: HashMap<String, MenuFace>,
 }
 
 impl RibbonResources {
@@ -46,6 +57,22 @@ impl RibbonResources {
             locale: locale.into(),
             ..Self::default()
         }
+    }
+
+    /// Register a bounded, inert preview. Missing or empty faces use text alone.
+    pub fn menu_slot(mut self, key: impl Into<String>, mut face: MenuFace) -> Self {
+        if let MenuFace::Swatches(colors) = &mut face {
+            colors.truncate(8);
+        }
+        self.slots.insert(key.into(), face);
+        self
+    }
+
+    pub(super) fn slot(&self, key: &str, icons: &Icons) -> Option<&MenuFace> {
+        self.slots.get(key).filter(|face| match face {
+            MenuFace::Swatches(colors) => !colors.is_empty(),
+            MenuFace::Icon(key) => icons.menu(key).is_some(),
+        })
     }
 
     pub fn locale(&self) -> &str {

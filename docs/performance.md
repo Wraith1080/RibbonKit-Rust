@@ -867,3 +867,7 @@ These single samples on the discrete GPU at 125% preceded minor changes to acces
 | Release | Resize | 482 | 3.645 | 117.6 | 473.2 | 822 | 6.81 | 12.15 | 16.8 | 58–113 |
 
 Each original GPU entry uses twelve nvidia-smi samples roughly 500 ms apart. Values are whole-device utilization means and memory ranges on the 6113 MiB GPU. Other software, clocks and sampling can affect them. In a separate preliminary release motion run, utilization was only 0-3%. Zero observed idle utilization does not prove the GPU powered down.
+
+## M4-F menu lifetime
+
+On 29 December 2026 the [consumer test](../crates/ribbonkit-gpui/tests/consumer.rs) opened four levels, invoked the deepest row and let the host open a sibling during delivery. Across 16 cycles the replacement state retained the same number of live focus handles and cached text entries. After the first cycle it added zero cache misses or animation requests. `RibbonDiagnostics.handles` now counts each open menu panel and its eligible row handles. These counters measure the active projection and text cache. They do not measure process memory. See [M4-F results](m4.md#m4-f-results).

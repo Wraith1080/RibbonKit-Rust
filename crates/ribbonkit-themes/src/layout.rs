@@ -28,6 +28,16 @@ pub trait Measure {
         false
     }
 
+    /// Unresolved host slots can fall back to a normal text row.
+    fn has_menu_slot(&mut self, _key: &str) -> bool {
+        true
+    }
+
+    /// Section IDs are local to the measured owner, never command placements.
+    fn section_text(&mut self, _id: &ribbonkit_core::SectionId, request: TextRequest<'_>) -> Size {
+        self.text_for(request, TextRole::Section)
+    }
+
     fn text(&mut self, request: TextRequest<'_>) -> Size;
 
     /// True if the host resolved a usable icon, including Large's normal fallback.
@@ -93,7 +103,10 @@ impl TextRequest<'_> {
     }
 
     fn measure(self, host: &mut impl Measure, role: TextRole) -> Result<Size, LayoutError> {
-        let size = host.text_for(self, role);
+        self.checked_size(host.text_for(self, role))
+    }
+
+    fn checked_size(self, size: Size) -> Result<Size, LayoutError> {
         if !size.width.is_finite()
             || !size.height.is_finite()
             || size.width < 0.

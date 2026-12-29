@@ -16,6 +16,35 @@ pub struct MenuLayout {
     pub lines: Vec<MenuLine>,
 }
 
+impl MenuLayout {
+    /// Visible part of a row in physical window coordinates (logical pixels).
+    /// Use the scrolled viewport, excluding the fixed heading and scrollbar.
+    pub fn row_anchor(
+        &self,
+        id: &PlacementId,
+        offset: f32,
+        direction: crate::Direction,
+    ) -> Option<Rect> {
+        let line = self
+            .lines
+            .iter()
+            .find(|l| matches!(&l.kind,MenuLineKind::Row(row) if row==id))?;
+        let card = self.placement.card;
+        let vp = self.viewport;
+        let row = line.bounds;
+        let top = (row.top - offset).max(0.);
+        let bottom = (row.top + row.height - offset).min(vp.height);
+        (bottom > top).then(|| {
+            Rect::new(
+                card.start + vp.left(direction, card.width) + row.left(direction, vp.width),
+                card.top + vp.top + top,
+                row.width,
+                bottom - top,
+            )
+        })
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum MenuLineKind {
     Row(PlacementId),
@@ -126,15 +155,18 @@ impl Metrics {
                     size: Size::default(),
                 };
                 match entry {
-                    MenuEntry::Section { label, .. } => {
+                    MenuEntry::Section { id, label } => {
                         row.padding = m.heading_padding;
-                        row.title = text(
-                            host,
-                            &target,
+                        let request = TextRequest {
+                            target: &target,
                             label,
-                            TextRole::Section,
-                            width - row.padding.horizontal(),
-                        )?;
+                            font: self.font,
+                            wrap: Some(Size::new(
+                                (width - row.padding.horizontal()).max(0.),
+                                f32::MAX,
+                            )),
+                        };
+                        row.title = request.checked_size(host.section_text(id, request))?;
                         row.size = row.title.padded(row.padding);
                     }
                     MenuEntry::Separator => row.size.height = self.separator_width,
@@ -149,9 +181,22 @@ impl Metrics {
                         row.slot = item
                             .slot
                             .as_ref()
-                            .map(|slot| Size::new(slot.width.get(), slot.height.get()));
+                            .filter(|slot| host.has_menu_slot(&slot.key))
+                            .map(|slot| {
+                                Size::new(
+                                    slot.width.get().min(m.help_width),
+                                    slot.height.get().min(m.rich_icon),
+                                )
+                            });
                         if item.menu().is_some() {
                             row.arrow = self.opener.chevron.height + m.icon_gap;
+                        }
+                        // A decorative face must not crowd the command out of a narrow client.
+                        if row.slot.is_some()
+                            && width - row.leading(m) - row.arrow - row.padding.horizontal()
+                                < self.font.size * 2.
+                        {
+                            row.slot = None;
                         }
                         let fixed = row.leading(m) + row.arrow + row.padding.horizontal();
                         let budget = width - fixed;
@@ -163,7 +208,12 @@ impl Metrics {
                         } else {
                             TextRole::MenuTitle
                         };
-                        row.title = text(host, &target, route.label, role, budget)?;
+                        let title_width = if rich {
+                            budget.min(m.help_width)
+                        } else {
+                            budget
+                        };
+                        row.title = text(host, &target, route.label, role, title_width)?;
                         row.help = item
                             .help
                             .as_ref()
@@ -347,8 +397,14 @@ impl Row<'_> {
             .map(|s| leading(s, self.leading(m) - s.width - m.icon_gap));
         let text = content.inset(Insets::new(self.leading(m), 0., self.arrow, 0.));
         let top = text.centered(self.text_size(m)).top;
+        let title_width = if matches!(self.entry,MenuEntry::Row(item) if item.help.is_some() || item.large_icon.is_some())
+        {
+            text.width.min(m.help_width)
+        } else {
+            text.width
+        };
         let title = (kind != MenuLineKind::Separator)
-            .then(|| Rect::new(text.start, top, text.width, self.title.height));
+            .then(|| Rect::new(text.start, top, title_width, self.title.height));
         let help = self.help.map(|s| {
             Rect::new(
                 text.start,

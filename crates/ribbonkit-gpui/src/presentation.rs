@@ -121,6 +121,7 @@ impl Presentation {
             icons,
             text: window.text_system(),
             nodes: HashMap::new(),
+            extra: Default::default(),
             cache,
         };
         let metrics = options.theme.metrics();
@@ -147,13 +148,10 @@ impl Presentation {
             if let Some(item) = layout.groups.iter().flat_map(|g| &g.items).find(|item| {
                 use ribbonkit_themes::layout::ItemParts;
                 item.divider.is_some()
-                    || match item.parts {
-                        ItemParts::Button => false,
-                        ItemParts::DropDown { .. } | ItemParts::Split { .. } => {
-                            !crate::menu::supported(session, &item.id)
-                        }
-                        _ => true,
-                    }
+                    || !matches!(
+                        item.parts,
+                        ItemParts::Button | ItemParts::DropDown { .. } | ItemParts::Split { .. }
+                    )
             }) {
                 return Err(LayoutError::UnsupportedPlacement(item.id.clone()));
             }
@@ -220,13 +218,14 @@ impl crate::Ribbon {
         owner: &ribbonkit_core::PlacementId,
         anchor: ribbonkit_themes::layout::PopupAnchor,
         w: &Window,
-    ) -> Option<(ribbonkit_themes::layout::MenuLayout, HashMap<Target, Node>)> {
+    ) -> Option<(ribbonkit_themes::layout::MenuLayout, MenuNodes)> {
         let mut host = Measurer {
             options: &self.options,
             session: &self.session,
             icons: &self.icons,
             text: w.text_system(),
             nodes: HashMap::new(),
+            extra: Default::default(),
             cache: &mut self.cache,
         };
         let layout = self
@@ -238,11 +237,29 @@ impl crate::Ribbon {
         if let Some(stats) = &mut host.cache.stats {
             stats.entries = host.cache.entries.len();
         }
-        Some((layout, host.nodes))
+        Some((
+            layout,
+            MenuNodes {
+                rows: host.nodes,
+                extra: host.extra,
+            },
+        ))
     }
 }
 
+pub(super) struct MenuNodes {
+    pub rows: HashMap<Target, Node>,
+    pub extra: MenuText,
+}
+
+#[derive(Default)]
+pub(super) struct MenuText {
+    pub sections: HashMap<ribbonkit_core::SectionId, (SharedString, Face)>,
+    pub help: HashMap<Target, (SharedString, Face)>,
+}
+
 struct Measurer<'a> {
+    extra: MenuText,
     options: &'a RibbonOptions,
     session: &'a RibbonSession,
     icons: &'a Icons,
@@ -252,6 +269,29 @@ struct Measurer<'a> {
 }
 
 impl Measurer<'_> {
+    fn auxiliary(&self, request: TextRequest<'_>) -> (SharedString, Face) {
+        let display = self
+            .options
+            .resources
+            .label(request.target, request.label)
+            .0;
+        let name = request
+            .label
+            .accessible_text(Some(&display))
+            .to_owned()
+            .into();
+        (
+            name,
+            Face {
+                size: None,
+                icon: None,
+                display: display.replace(['\n', '\r'], " ").into(),
+                line_height: 0.,
+                wrapped: false,
+            },
+        )
+    }
+
     fn insert(&mut self, target: &Target, label: &Label) {
         let ids = &self.options.ids;
         let mut source = target.clone();
@@ -314,6 +354,15 @@ impl Measurer<'_> {
 }
 
 impl Measure for Measurer<'_> {
+    fn has_menu_slot(&mut self, key: &str) -> bool {
+        self.options.resources.slot(key, self.icons).is_some()
+    }
+    fn section_text(&mut self, id: &ribbonkit_core::SectionId, request: TextRequest<'_>) -> Size {
+        let (name, mut face) = self.auxiliary(request);
+        let extent = shape(self.text, &mut face, request, TextRole::Section);
+        self.extra.sections.insert(id.clone(), (name, face));
+        extent
+    }
     fn has_menu_icon(&mut self, key: &str) -> bool {
         self.icons.menu(key).is_some()
     }
@@ -375,9 +424,17 @@ impl Measure for Measurer<'_> {
     fn text_for(&mut self, request: TextRequest<'_>, role: TextRole) -> Size {
         if matches!(
             role,
-            TextRole::Header | TextRole::Caption | TextRole::MenuTitle | TextRole::MenuHeading
+            TextRole::Header
+                | TextRole::Caption
+                | TextRole::MenuTitle
+                | TextRole::RichTitle
+                | TextRole::MenuHeading
         ) {
             self.insert(request.target, request.label);
+        }
+        if role == TextRole::Help {
+            let help = self.auxiliary(request);
+            self.extra.help.insert(request.target.clone(), help);
         }
         let item = self.nodes.get_mut(request.target).unwrap();
         if role == TextRole::MenuHeading {
@@ -389,7 +446,9 @@ impl Measure for Measurer<'_> {
                 .to_owned()
                 .into();
         }
-        let node = if role == TextRole::Opener {
+        let node = if role == TextRole::Help {
+            &mut self.extra.help.get_mut(request.target).unwrap().1
+        } else if role == TextRole::Opener {
             item.opener.insert(Face {
                 size: None,
                 icon: None,
@@ -445,7 +504,7 @@ fn shape(
     let style = TextStyle {
         font_family: request.font.family.into(),
         font_weight: match role {
-            TextRole::MenuHeading => MENU_HEADING_WEIGHT,
+            TextRole::MenuHeading | TextRole::RichTitle | TextRole::Section => MENU_HEADING_WEIGHT,
             _ => gpui::FontWeight::default(),
         },
         ..Default::default()

@@ -368,7 +368,7 @@ fn dropdown_public_routes_are_scoped_to_the_mount_and_opening() {
 }
 
 #[test]
-fn unsupported_menu_body_keeps_headers_and_never_mounts_incomplete_commands() {
+fn unsupported_divider_keeps_headers_and_never_mounts_incomplete_commands() {
     use ribbonkit_core::{GroupReduction, Menu, MenuRow};
     use ribbonkit_themes::layout::LayoutError;
     for reduction in [GroupReduction::Fixed, GroupReduction::ResizeThenCollapse] {
@@ -386,6 +386,7 @@ fn unsupported_menu_body_keeps_headers_and_never_mounts_incomplete_commands() {
             )
             .into()]),
         ));
+        group.items.last_mut().unwrap().separator_before = true;
         let (editor, cx) =
             app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
         cx.simulate_accessibility_activation();
@@ -1251,4 +1252,94 @@ fn the_sink_and_window_observer_do_not_keep_a_closed_editor_alive() {
     drop(ribbon);
     cx.cx.update(|_| {});
     assert!(weak_ribbon.upgrade().is_none());
+}
+
+#[test]
+fn branch_delivery_can_replace_a_four_level_path_without_dismissing_the_new_menu() {
+    use ribbonkit_core::{Menu, MenuRow};
+    use std::{cell::Cell, rc::Rc};
+    let draft = |depth: usize| {
+        let mut d = Arc::try_unwrap(definition()).unwrap().into_draft();
+        let mut sub = Menu::new([MenuRow::command("leaf", "edit.paste").into()]);
+        for level in (2..depth).rev() {
+            sub = Menu::new([MenuRow::branch(format!("child{level}"), "More", sub).into()]);
+        }
+        let root = Menu::new([
+            MenuRow::branch("original", "More", sub).into(),
+            MenuRow::branch(
+                "replacement",
+                "More",
+                Menu::new([MenuRow::command("other", "edit.paste").into()]),
+            )
+            .into(),
+        ]);
+        d.tabs[0].groups[0]
+            .items
+            .push(Placement::drop_down("root", "Options", root));
+        d
+    };
+    assert!(draft(5).build().is_err());
+    let count = Rc::new(Cell::new(0));
+    let clicks = count.clone();
+    let mut app = TestAppContext::single();
+    let (r, cx) = app.add_window_view(|w, cx: &mut Context<Ribbon>| {
+        let owner = cx.weak_entity();
+        Ribbon::new(
+            RibbonSession::new(draft(4).build().unwrap()),
+            RibbonOptions::try_new("editor", "Commands")
+                .unwrap()
+                .diagnostics(true),
+            w,
+            cx,
+            move |event, w, a| {
+                assert_eq!(event.placement.as_str(), "leaf");
+                clicks.set(clicks.get() + 1);
+                owner
+                    .update(a, |r, cx| {
+                        assert!(r.open_menu(&"replacement".into(), w, cx))
+                    })
+                    .unwrap();
+            },
+        )
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1160.), gpui::px(540.)));
+    cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let mut previous = None;
+        for cycle in 1..=16 {
+            r.update(a, |r, cx| {
+                if cycle == 1 {
+                    assert!(r.open_menu(&"root".into(), w, cx));
+                }
+                assert!(!r.open_menu(&"child3".into(), w, cx));
+                for id in ["original", "child2", "child3"] {
+                    assert!(r.open_menu(&id.into(), w, cx));
+                }
+            });
+            w.draw(a).clear(a);
+            assert_eq!(r.read(a).menu_path().len(), 4);
+            assert!(Ribbon::activate_placement(&r, "leaf".into(), w, a));
+            w.draw(a).clear(a);
+            assert!(!Ribbon::activate_placement(&r, "leaf".into(), w, a));
+            assert!(!Ribbon::focus_placement(&r, "leaf".into(), w, a));
+            let view = r.read(a);
+            assert_eq!(
+                view.menu_path().map(|id| id.as_str()).collect::<Vec<_>>(),
+                ["root", "replacement"]
+            );
+            assert_eq!(
+                view.focused_target(w),
+                Some(Target::Placement("other".into()))
+            );
+            assert_eq!(count.get(), cycle);
+            let stats = view.diagnostics().unwrap();
+            let sample = (
+                stats.handles,
+                stats.entries,
+                stats.misses,
+                stats.motion_requests,
+            );
+            assert_eq!(*previous.get_or_insert(sample), sample);
+        }
+    });
 }

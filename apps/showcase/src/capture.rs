@@ -13,12 +13,14 @@ pub enum Set {
     Popup,
     Menu,
     Split,
+    Branches,
 }
 
 pub fn run(set: Set) {
     let menu = matches!(set, Set::Menu);
     let split = matches!(set, Set::Split);
-    let foundation = menu || split || matches!(set, Set::Foundation);
+    let branches = matches!(set, Set::Branches);
+    let foundation = branches || menu || split || matches!(set, Set::Foundation);
     let popup = matches!(set, Set::Popup);
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
@@ -27,7 +29,9 @@ pub fn run(set: Set) {
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
-            let (scene_width, scene_height) = if split {
+            let (scene_width, scene_height) = if branches {
+                (1180, 650)
+            } else if split {
                 (WIDE_EDITOR, 540)
             } else if menu {
                 (765, 600)
@@ -40,7 +44,7 @@ pub fn run(set: Set) {
             // Allocate enough physical pixels for the largest sample, then crop the padding.
             let max_width = if foundation { WIDE_EDITOR } else { WIDTH };
             let width = px((max_width * 2 + 8) as f32);
-            let height = px((HEIGHT.max(scene_height) * 2 + 8) as f32);
+            let height = px((HEIGHT.max(scene_height.min(600)) * 2 + 8) as f32);
             let task = cx.open_window(
                 WindowOptions {
                     show: false,
@@ -105,7 +109,9 @@ pub fn run(set: Set) {
                         })
                         .expect("check page and theme shortcuts");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if split {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if branches {
+                    "../../artifacts/branches"
+                } else if split {
                     "../../artifacts/split"
                 } else if menu {
                     "../../artifacts/menu"
@@ -118,6 +124,14 @@ pub fn run(set: Set) {
                 });
                 std::fs::create_dir_all(&out).expect("create capture directory");
                 for percent in [100, 125, 150, 200] {
+                    // The laptop caps a hidden surface at the desktop width.
+                    // Show a shorter sibling chain in a narrower 200% viewport.
+                    let narrow_branch = branches && percent == 200;
+                    let (scene_width, scene_height) = if narrow_branch {
+                        (WIDE_EDITOR, 600)
+                    } else {
+                        (scene_width, scene_height)
+                    };
                     if popup {
                         let ribbon = handle
                             .update(cx, |this, w, cx| {
@@ -175,7 +189,12 @@ pub fn run(set: Set) {
                         println!("stack {percent}%");
                         continue;
                     }
-                    let scenes: &[(Page, &str)] = if split {
+                    let scenes: &[(Page, &str)] = if branches {
+                        &[
+                            (Page::Foundation, "light-branch-compact-ltr"),
+                            (Page::Foundation, "dark-branch-touch-rtl"),
+                        ]
+                    } else if split {
                         &[
                             (Page::Foundation, "light-split-compact-ltr"),
                             (Page::Foundation, "dark-split-compact-rtl"),
@@ -245,7 +264,8 @@ pub fn run(set: Set) {
                                 cx.notify();
                             })
                             .expect("set scene");
-                        let adaptive_scene = menu
+                        let adaptive_scene = branches
+                            || menu
                             || split
                             || name.contains("-flyout-")
                             || name.contains("-collapsed-")
@@ -260,6 +280,21 @@ pub fn run(set: Set) {
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
                                 if let Some(ribbon) = mounted {
+                                    if branches {
+                                        let path: &[&str] = if narrow_branch {
+                                            &["split.paste", "paste.picture"]
+                                        } else {
+                                            &["split.paste", "paste.special", "paste.format"]
+                                        };
+                                        ribbon.update(cx, |r, cx| {
+                                            for &id in path {
+                                                assert!(r.open_menu(&id.into(), window, cx));
+                                            }
+                                        });
+                                        window.draw(cx).clear(cx);
+                                        assert_eq!(ribbon.read(cx).menu_path().len(), path.len());
+                                        return window.render_to_image();
+                                    }
                                     if split {
                                         ribbon.update(cx, |r, cx| {
                                             use ribbonkit_core::Update;
@@ -520,7 +555,7 @@ pub fn run(set: Set) {
                         println!("{name} {percent}% {w}x{h}");
                     }
                 }
-                if foundation && !menu && !split {
+                if foundation && !menu && !split && !branches {
                     let ribbon = handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;

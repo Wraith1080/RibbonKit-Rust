@@ -8,7 +8,7 @@
 
 **[M3-I](m3.md#m3-i-verification) is committed at `be41655`.** Try **Ctrl+5 → Adaptive**, switch tabs, then choose **Width · Collapsed** and open Font. Check the same controls with the ribbon minimized. The [matched Intel comparison](performance.md#m3-i-integration) is the M4 reference.
 
-**[M4-E](m4.md#m4-e-results) is ready for review.** [M4-D](m4.md#m4-d-results) is committed at `feb7d93`. Try the Paste, Gridlines and Show guides splits under **Ctrl+5 → Controls**, including in collapsed groups and the temporary body. [M4-F](m4.md#m4-f) covers branches, rich rows and custom content. The `--popup-proof` diagnostic stays separate from the ordinary ribbon. The [M3-I executable](m4.md#before-the-first-build) is preserved. IME remains outside scope.
+**[M4-F](m4.md#m4-f-results) is ready for review.** [M4-E](m4.md#m4-e-results) is committed at `417d978`. Try **Ctrl+5 → Controls → Paste → Special → Format** and switch to **As picture**. [M4-G](m4.md#m4-g) covers field values and host transactions. The `--popup-proof` diagnostic stays separate from the ordinary ribbon. The [M3-I executable](m4.md#before-the-first-build) is preserved. IME remains outside scope.
 
 Each milestone should include keyboard and UI Automation checks, scalable geometry, localized strings, logical start/end placement, RTL samples, an opaque fallback and an explicit platform boundary wherever relevant.
 

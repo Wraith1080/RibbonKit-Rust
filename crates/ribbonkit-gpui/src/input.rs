@@ -376,6 +376,9 @@ impl Ribbon {
         cx: &mut App,
     ) -> bool {
         if let Some(route) = ribbon.read(cx).row_route(&id) {
+            if ribbon.read(cx).menu_enabled(&id) {
+                return false;
+            }
             return Self::invoke_row(&ribbon.downgrade(), route, &id, false, window, cx);
         }
         let target = Target::Placement(id);
