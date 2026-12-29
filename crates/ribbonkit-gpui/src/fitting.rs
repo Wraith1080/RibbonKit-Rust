@@ -204,6 +204,20 @@ impl Ribbon {
         Some(self.view.inline.as_ref()?.plan.widths())
     }
 
+    /// Widest measured threshold where the requested group leaves Full.
+    /// This queries the existing plan without changing the mounted layout.
+    pub fn first_reduced_width(&self, id: &GroupId) -> Option<f32> {
+        let plan = &self.view.inline.as_ref()?.plan;
+        let mut tiers = Vec::new();
+        plan.widths().find(|&width| {
+            plan.arrange(width, &mut tiers).is_ok_and(|frame| {
+                frame
+                    .groups()
+                    .any(|group| group.id == id && group.tier != GroupTier::Full)
+            })
+        })
+    }
+
     /// Read after prepaint. None for a fixed or suspended mount or before its first fit.
     pub fn inline_fit(&self) -> Option<RibbonFit> {
         let inline = self.view.inline.as_ref()?;

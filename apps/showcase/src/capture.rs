@@ -14,13 +14,15 @@ pub enum Set {
     Menu,
     Split,
     Branches,
+    Options,
 }
 
 pub fn run(set: Set) {
     let menu = matches!(set, Set::Menu);
     let split = matches!(set, Set::Split);
     let branches = matches!(set, Set::Branches);
-    let foundation = branches || menu || split || matches!(set, Set::Foundation);
+    let options = matches!(set, Set::Options);
+    let foundation = options || branches || menu || split || matches!(set, Set::Foundation);
     let popup = matches!(set, Set::Popup);
     // This invisible render target has no interactive UI. Avoid publishing a short-lived
     // HWND to UIA while its scale changes. The live app and probes keep AccessKit enabled.
@@ -29,7 +31,7 @@ pub fn run(set: Set) {
     app.with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             crate::bind_keys(cx);
-            let (scene_width, scene_height) = if branches {
+            let (scene_width, scene_height) = if options || branches {
                 (1180, 650)
             } else if split {
                 (WIDE_EDITOR, 540)
@@ -109,7 +111,9 @@ pub fn run(set: Set) {
                         })
                         .expect("check page and theme shortcuts");
                 }
-                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if branches {
+                let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(if options {
+                    "../../artifacts/options"
+                } else if branches {
                     "../../artifacts/branches"
                 } else if split {
                     "../../artifacts/split"
@@ -127,11 +131,12 @@ pub fn run(set: Set) {
                     // The laptop caps a hidden surface at the desktop width.
                     // Show a shorter sibling chain in a narrower 200% viewport.
                     let narrow_branch = branches && percent == 200;
-                    let (scene_width, scene_height) = if narrow_branch {
-                        (WIDE_EDITOR, 600)
-                    } else {
-                        (scene_width, scene_height)
-                    };
+                    let (scene_width, scene_height) =
+                        if narrow_branch || (options && percent == 200) {
+                            (WIDE_EDITOR, 600)
+                        } else {
+                            (scene_width, scene_height)
+                        };
                     if popup {
                         let ribbon = handle
                             .update(cx, |this, w, cx| {
@@ -189,7 +194,12 @@ pub fn run(set: Set) {
                         println!("stack {percent}%");
                         continue;
                     }
-                    let scenes: &[(Page, &str)] = if branches {
+                    let scenes: &[(Page, &str)] = if options {
+                        &[
+                            (Page::Foundation, "light-option-compact-ltr"),
+                            (Page::Foundation, "dark-option-touch-rtl"),
+                        ]
+                    } else if branches {
                         &[
                             (Page::Foundation, "light-branch-compact-ltr"),
                             (Page::Foundation, "dark-branch-touch-rtl"),
@@ -264,7 +274,8 @@ pub fn run(set: Set) {
                                 cx.notify();
                             })
                             .expect("set scene");
-                        let adaptive_scene = branches
+                        let adaptive_scene = options
+                            || branches
                             || menu
                             || split
                             || name.contains("-flyout-")
@@ -280,6 +291,21 @@ pub fn run(set: Set) {
                             .update_window(handle.into(), |_, window, cx| {
                                 window.draw(cx).clear(cx);
                                 if let Some(ribbon) = mounted {
+                                    if options {
+                                        let id = ribbonkit_core::GroupId::from("group.options");
+                                        let fit = ribbon.read(cx).inline_fit().unwrap();
+                                        if fit.groups.contains(&(
+                                            id.clone(),
+                                            ribbonkit_core::GroupTier::Collapsed,
+                                        )) {
+                                            ribbon.update(cx, |r, cx| {
+                                                assert!(r.open_group(&id, window, cx))
+                                            });
+                                            window.draw(cx).clear(cx);
+                                            assert_eq!(ribbon.read(cx).open_group_id(), Some(&id));
+                                        }
+                                        return window.render_to_image();
+                                    }
                                     if branches {
                                         let path: &[&str] = if narrow_branch {
                                             &["split.paste", "paste.picture"]
@@ -549,13 +575,26 @@ pub fn run(set: Set) {
                                         .update(cx, |r, cx| assert!(r.close_group(w, cx)));
                                 })
                                 .expect("close capture flyout");
+                        } else if options {
+                            handle
+                                .update(cx, |this, _, cx| {
+                                    let ribbon = this.foundation().ribbon();
+                                    let view = ribbon.read(cx);
+                                    assert!(view.layout_error().is_none());
+                                    assert_eq!(
+                                        view.session().check_state(&"mixed".into()),
+                                        Some(ribbonkit_core::CheckState::Mixed)
+                                    );
+                                    assert_eq!(view.inline_fit().unwrap().groups.len(), 3);
+                                })
+                                .expect("inspect option bindings");
                         } else if foundation && !adaptive_scene {
                             verify_foundation(&scene, percent, name);
                         }
                         println!("{name} {percent}% {w}x{h}");
                     }
                 }
-                if foundation && !menu && !split && !branches {
+                if foundation && !menu && !split && !branches && !options {
                     let ribbon = handle
                         .update(cx, |this, window, cx| {
                             this.dark = false;

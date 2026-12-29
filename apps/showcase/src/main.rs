@@ -428,6 +428,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--capture") => return capture::run(capture::Set::Default),
         Some("--capture-foundation") => return capture::run(capture::Set::Foundation),
+        Some("--capture-options") => return capture::run(capture::Set::Options),
         Some("--capture-split") => return capture::run(capture::Set::Split),
         Some("--capture-branches") => return capture::run(capture::Set::Branches),
         Some("--capture-menu") => return capture::run(capture::Set::Menu),

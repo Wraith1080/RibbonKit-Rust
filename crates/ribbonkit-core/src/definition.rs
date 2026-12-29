@@ -86,6 +86,7 @@ pub enum DefinitionErrorKind {
     BlankChoiceDescription,
     UnknownCommand,
     ToggleLauncher,
+    CheckBoxRequiresToggle,
     MenuTooDeep,
 }
 
@@ -337,6 +338,17 @@ impl RibbonDraft {
                     validator.register(&entry.id.0, at, PlacementRef::Item(entry).label());
                     if let Some(id) = entry.command_id() {
                         validator.check_reference(&self.commands, id, at);
+                        if matches!(entry.control, Control::CheckBox(_))
+                            && let Some(&Location::Command(i)) =
+                                validator.index.sources.get(id.as_str())
+                            && self.commands[i].kind != CommandKind::Toggle
+                        {
+                            validator.report(
+                                at,
+                                id.as_str(),
+                                DefinitionErrorKind::CheckBoxRequiresToggle,
+                            );
+                        }
                     }
                     if let Some(id) = entry.field_id() {
                         validator.field_reference(&self.fields, id, &entry.control, at);

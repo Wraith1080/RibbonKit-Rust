@@ -89,7 +89,7 @@ impl TextCache {
                         .reduction
                         .tiers()
                         .iter()
-                        .any(|&tier| tier != GroupTier::Collapsed && item.size_for(tier) == *size)
+                        .any(|&tier| tier != GroupTier::Collapsed && item.face_size(tier) == *size)
                 });
             }
             session.state(key).is_ok()
@@ -143,20 +143,6 @@ impl Presentation {
                 .layout(session, &mut measurer)
                 .map(|layout| (layout, None))
         };
-        // Withhold new faces until their input and accessibility paths land.
-        let measured = measured.and_then(|(layout, inline)| {
-            if let Some(item) = layout.groups.iter().flat_map(|g| &g.items).find(|item| {
-                use ribbonkit_themes::layout::ItemParts;
-                item.divider.is_some()
-                    || !matches!(
-                        item.parts,
-                        ItemParts::Button | ItemParts::DropDown { .. } | ItemParts::Split { .. }
-                    )
-            }) {
-                return Err(LayoutError::UnsupportedPlacement(item.id.clone()));
-            }
-            Ok((layout, inline))
-        });
         let (layout, inline, error) = match measured {
             Ok((layout, inline)) => (layout, inline, None),
             Err(error) => {
@@ -310,6 +296,9 @@ impl Measurer<'_> {
                 {
                     source = Target::Command(command.id.clone());
                 }
+                if let Some(field) = route.field {
+                    source = Target::Field(field.id.clone());
+                }
                 binding = route
                     .command
                     .map(|c| (c, matches!(route.placement, PlacementRef::Launcher(_))));
@@ -317,7 +306,10 @@ impl Measurer<'_> {
             }
             Target::Group(id) => ids.node("group", id.as_str()),
             Target::Tab(id) => ids.node("tab", id.as_str()),
-            Target::Command(_) | Target::Field(_) | Target::Choice(..) => {
+            Target::Choice(field, id) => {
+                ids.node("choice", &format!("{}:{field}{id}", field.as_str().len()))
+            }
+            Target::Command(_) | Target::Field(_) => {
                 unreachable!("sources have no view")
             }
         };
@@ -437,6 +429,9 @@ impl Measure for Measurer<'_> {
         if role == TextRole::Help {
             let help = self.auxiliary(request);
             self.extra.help.insert(request.target.clone(), help);
+        }
+        if matches!(request.target, Target::Choice(..)) {
+            self.insert(request.target, request.label);
         }
         let item = self.nodes.get_mut(request.target).unwrap();
         if role == TextRole::MenuHeading {

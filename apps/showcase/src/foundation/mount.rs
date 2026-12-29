@@ -239,6 +239,47 @@ fn split_group(commands: &mut Vec<Command>) -> Group {
     shared.size = ControlSize::Medium;
     group.items.push(shared);
     group
+        .items
+        .push(Placement::check_box("guides.check", "view.guides"));
+    group
+}
+
+fn options_group(fields: &mut Vec<ribbonkit_core::Field>) -> Group {
+    use ribbonkit_core::{CheckState, ChoiceCatalog, ChoiceItem, Field, FieldKind, FieldValue};
+    let mut mixed = Field::new(
+        "mixed",
+        "Mixed selection",
+        FieldKind::ThreeState,
+        FieldValue::ThreeState(CheckState::Mixed),
+    );
+    mixed.label.localization_key = Some("mixed".into());
+    let lines = ChoiceCatalog::new(
+        [
+            ("single", "Single"),
+            ("medium", "1.5 lines"),
+            ("double", "Double"),
+        ]
+        .map(|(id, label)| {
+            let mut choice = ChoiceItem::new(id, label);
+            choice.label.localization_key = Some(format!("spacing.{id}"));
+            choice
+        }),
+    );
+    let mut spacing = Field::new(
+        "spacing",
+        "Line spacing",
+        FieldKind::Choice(lines),
+        FieldValue::Selected("single".into()),
+    );
+    spacing.label.localization_key = Some("spacing".into());
+    fields.extend([mixed, spacing]);
+    let mut group = Group::new("group.options", "Options");
+    group.reduction = GroupReduction::ResizeThenCollapse;
+    group.reduction_priority = Some(10);
+    let mut radios = Placement::radio_set("lines", "spacing");
+    radios.separator_before = true;
+    group.items = vec![Placement::three_state("mixed", "mixed"), radios];
+    group
 }
 
 pub(super) fn editor_definition(
@@ -353,7 +394,9 @@ pub(super) fn editor_definition(
         }
     }
     if controls {
-        draft.tabs.insert(1, controls_tab(&mut draft.commands));
+        let mut tab = controls_tab(&mut draft.commands);
+        tab.groups.push(options_group(&mut draft.fields));
+        draft.tabs.insert(1, tab);
     }
     // Preserve the fixture's explicit keys. This host uses stable IDs as
     // catalog keys for labels that have no assigned key yet.
@@ -502,8 +545,10 @@ impl Foundation {
         };
         self.ribbon
             .update(cx, |r, cx| self.demo.set_language(language, r, window, cx));
-        let controls =
-            scene.contains("-menu-") || scene.contains("-split-") || scene.contains("-branch-");
+        let controls = scene.contains("-menu-")
+            || scene.contains("-split-")
+            || scene.contains("-branch-")
+            || scene.contains("-option-");
         for (option, expected) in [
             (
                 Setting::Adaptive,

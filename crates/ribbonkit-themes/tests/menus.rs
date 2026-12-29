@@ -623,3 +623,67 @@ fn scrolled_branch_uses_the_visible_row_after_gap_rounding_and_rtl_flip() {
         assert!(panel.row_anchor(&id, start + 32., Rtl).is_none());
     }
 }
+
+#[test]
+fn radio_columns_and_divider_survive_adaptive_fit_and_restore_full_in_flyout() {
+    use ribbonkit_core::{ChoiceCatalog, ChoiceItem, Field, FieldKind, FieldValue, Target, Update};
+    let catalog =
+        ChoiceCatalog::new((0..7).map(|i| ChoiceItem::new(i.to_string(), "Line spacing")));
+    let field = Field::new(
+        "spacing",
+        "Spacing",
+        FieldKind::Choice(catalog),
+        FieldValue::Selected("1".into()),
+    );
+    let mut group = Group::new("options", "Options");
+    group.layout = GroupLayout::Columns;
+    group.reduction = GroupReduction::ResizeThenCollapse;
+    let mut radio = Placement::radio_set("lines", "spacing");
+    radio.separator_before = true;
+    group.items = vec![Placement::check_box("check", "toggle"), radio];
+    let mut tab = Tab::new("controls", "Controls");
+    tab.groups.push(group);
+    let mut s = RibbonSession::new(
+        RibbonDraft {
+            commands: vec![Command::new("toggle", "Toggle", CommandKind::Toggle)],
+            fields: vec![field],
+            tabs: vec![tab],
+        }
+        .build()
+        .unwrap(),
+    );
+    for density in [Compact, Touch] {
+        let mut host = Host::default();
+        let plan = metrics(density).measure_classic(&s, &mut host).unwrap();
+        let calls = host.calls;
+        let mut scratch = vec![];
+        let narrow = plan.arrange(1., &mut scratch).unwrap();
+        assert!(matches!(
+            narrow.groups().next().unwrap().face,
+            GroupFace::Collapsed(_)
+        ));
+        let full = plan.flyout(&"options".into()).unwrap();
+        let set = &full.content.items[1];
+        assert!(set.divider.is_some());
+        assert_eq!(set.radios.len(), 7);
+        assert_eq!(set.radios[0].target.start, set.radios[2].target.start);
+        assert!(set.radios[3].target.start > set.radios[0].target.start);
+        assert_eq!(set.radios[6].target.top, set.radios[0].target.top);
+        for r in &set.radios {
+            assert_eq!(r.indicator.width, 14.);
+            assert!(r.indicator.start + r.indicator.width < r.label.start);
+            assert!(r.target.height >= if density == Touch { 44. } else { 24. });
+            assert!(r.target.top + r.target.height <= set.target.top + set.target.height);
+        }
+        assert_eq!(host.calls, calls);
+    }
+    s.apply([
+        Update::Visible(Target::Placement("check".into()), false),
+        Update::Visible(Target::Choice("spacing".into(), "0".into()), false),
+    ])
+    .unwrap();
+    let layout = metrics(Compact).layout(&s, &mut Host::default()).unwrap();
+    let set = &layout.groups[0].items[0];
+    assert!(set.divider.is_none());
+    assert_eq!(set.radios[0].id.as_str(), "1");
+}

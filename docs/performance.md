@@ -877,3 +877,7 @@ On 29 December 2026 the [consumer test](../crates/ribbonkit-gpui/tests/consumer.
 On 29 December 2026 the [public field test](../crates/ribbonkit-core/tests/fields.rs) built 10,000 choices with identical captions and distinct IDs. Two sessions shared one definition. Five writes selected IDs 9999, 0, 5000, 5000 and 9999. Four changed the revision. Each lookup returned the same item address in both sessions, and the second session retained its empty selection. Debug and release passed.
 
 Source inspection of [value writes](../crates/ribbonkit-core/src/value.rs) confirms that the transaction stages only touched field IDs and values. Membership uses the definition's per-field index. The test checks identity and revision behavior. It does not measure allocator traffic, rendering time or gallery virtualization.
+
+## M4-H option state changes
+
+On 29 December 2026 the [independent consumer](../crates/ribbonkit-gpui/tests/consumer.rs) recorded `RibbonDiagnostics.requests` after the initial draw. A host toggle and choice restriction, checkbox and ordinary button activations, a three-state change, four radio arrow moves and repeated selection produced **zero additional intrinsic measurement requests** in debug and release. The test also traversed from the mixed checkbox through one radio stop to the launcher. This counter covers text measurement requests. It does not measure frame time or GPU cost. See [M4-H results](m4.md#m4-h-results).

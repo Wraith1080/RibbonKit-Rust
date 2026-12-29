@@ -17,7 +17,11 @@ pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
 
 pub(super) const DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 5.5"><path d="M1 1 4.5 4.5 8 1" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 
-fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, Rect)> {
+fn focused_rect(
+    ribbon: &Ribbon,
+    group: &GroupBox,
+    focused: Option<&Target>,
+) -> Option<(Target, Rect)> {
     let key @ Target::Placement(id) = focused? else {
         return None;
     };
@@ -25,7 +29,21 @@ fn focused_rect(group: &GroupBox, focused: Option<&Target>) -> Option<(Target, R
         .items
         .iter()
         .find(|b| &b.id == id)
-        .map(|b| b.target)
+        .map(|b| {
+            // A tall set can span multiple columns and exceed the viewport.
+            if !b.radios.is_empty()
+                && let Some(field) = ribbon
+                    .session
+                    .definition()
+                    .resolve(id)
+                    .and_then(|r| r.field)
+                && let Some(active) = ribbon.active_radio(key, &field.id)
+                && let Some(row) = b.radios.iter().find(|r| r.id == active)
+            {
+                return row.target;
+            }
+            b.target
+        })
         .or_else(|| {
             group
                 .launcher
@@ -86,6 +104,7 @@ impl Ribbon {
         let node = &self.view.nodes[target];
         let role = match target {
             Target::Tab(_) => Role::Tab,
+            Target::Placement(id) if self.session.check_state(id).is_some() => Role::CheckBox,
             Target::Placement(_) | Target::Group(_) => Role::Button,
             _ => unreachable!("only headers, openers and placements accept input"),
         };
@@ -112,6 +131,11 @@ impl Ribbon {
         let (element, public) = if let Target::Group(id) = target {
             let name = self.options.ids.node("group-opener", id.as_str());
             (name.clone(), name)
+        } else if role == Role::CheckBox {
+            (
+                format!("{}/check/{}", node.element, self.field_epoch).into(),
+                node.id.clone(),
+            )
         } else {
             (node.element.clone(), node.id.clone())
         };
@@ -140,7 +164,9 @@ impl Ribbon {
                 if self.dropdown(target) {
                     button = button.aria_expanded(self.open_menu_id() == Some(id));
                 }
-                if let Some(checked) = self.session.placement_state(id).unwrap().checked {
+                if let Some(state) = self.session.check_state(id) {
+                    button = button.aria_toggled(crate::options::toggled(state));
+                } else if let Some(checked) = self.session.placement_state(id).unwrap().checked {
                     button = button.aria_toggled(if checked {
                         Toggled::True
                     } else {
@@ -291,6 +317,12 @@ impl Ribbon {
     }
 
     fn command(&self, item: &ButtonBox, parent: Rect, cx: &Context<Self>) -> Control {
+        use ribbonkit_themes::layout::ItemParts;
+        match item.parts {
+            ItemParts::CheckBox => return self.option_check(item, parent, cx),
+            ItemParts::RadioSet => return self.option_set(item, parent, cx),
+            _ => {}
+        }
         if matches!(
             item.parts,
             ribbonkit_themes::layout::ItemParts::Split { .. }
@@ -386,6 +418,10 @@ impl Ribbon {
         let node = &self.view.nodes[&Target::Group(group.id.clone())];
         let theme = &self.options.theme;
         container
+            .children(group.items.iter().filter_map(|b| b.divider).map(|line| {
+                self.place(line, group.bounds)
+                    .bg(ink(theme.colors().group_separator))
+            }))
             .children(
                 group
                     .items
@@ -495,7 +531,7 @@ impl Ribbon {
         let colors = self.options.theme.classic_colors();
         let m = self.options.theme.metrics().flyout;
         let epoch = f.epoch;
-        let reveal = focused_rect(group, focused);
+        let reveal = focused_rect(self, group, focused);
         let content = f.scroll.viewport(
             self.contents(div(), group, true, cx),
             group.bounds,
@@ -601,7 +637,7 @@ impl Ribbon {
                     reveal = Some((key, opener.target));
                 }
             }
-            if let Some(item) = focused_rect(group, focused) {
+            if let Some(item) = focused_rect(self, group, focused) {
                 reveal = Some(item);
             }
             content = content

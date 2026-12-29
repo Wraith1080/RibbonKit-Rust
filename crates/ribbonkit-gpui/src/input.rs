@@ -4,7 +4,9 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Stateful, Subscription, WeakEntity, Window, accesskit::Action,
     prelude::*,
 };
-use ribbonkit_core::{Input, PlacementId, TabId, Target};
+use ribbonkit_core::{
+    FieldValue, Input, ItemId, PlacementId, TabId, Target, ValueOutcome, ValueReason,
+};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,7 @@ pub(super) struct Armed {
     /// None is the strip utility toggle, which has no authored ID.
     pub target: Option<Target>,
     pub button: Press,
+    pub member: Option<ItemId>,
     ribbon: WeakEntity<Ribbon>,
     // Subscribe only for the duration of the press.
     _blur: Subscription,
@@ -77,6 +80,7 @@ impl Armed {
 }
 
 struct Route {
+    member: Option<ItemId>,
     surface: Option<u64>,
     ribbon: WeakEntity<Ribbon>,
     generation: u64,
@@ -89,6 +93,10 @@ impl Route {
         !r.suspended
             && self.generation == r.generation
             && r.part_handle(&self.target, self.arrow).is_some()
+            && self
+                .member
+                .as_ref()
+                .is_none_or(|id| r.radio_eligible(&self.target, id))
             && r.surface(&self.target).map(|f| f.epoch) == self.surface
     }
 
@@ -111,6 +119,9 @@ impl Route {
             } else {
                 r.viewport_for(&self.target).request_reveal();
             }
+            if let Some(id) = &self.member {
+                r.radio_focus = Some((self.target.clone(), id.clone()));
+            }
             let handle = r.part_handle(&self.target, self.arrow).unwrap();
             if handle.is_focused(window) {
                 cx.notify();
@@ -122,6 +133,7 @@ impl Route {
 
     fn arm(
         target: Option<&Target>,
+        member: Option<ItemId>,
         r: &mut Ribbon,
         button: Press,
         window: &mut Window,
@@ -141,6 +153,7 @@ impl Route {
         r.press = Some(Rc::new(Armed {
             ribbon: cx.weak_entity(),
             target: target.cloned(),
+            member,
             button,
             _blur: cx.on_blur(handle, window, |r, _, cx| {
                 r.cancel_press(cx);
@@ -159,6 +172,7 @@ impl Route {
     }
 
     fn key_down(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let mut pick = None;
         let _ = self.ribbon.update(cx, |r, cx| {
             if !self.live(r)
                 || !r
@@ -189,6 +203,24 @@ impl Route {
                 return;
             }
             let key = stroke.key.as_str();
+            if let (Some(member), Target::Placement(id)) = (&self.member, &self.target)
+                && matches!(key, "left" | "right" | "up" | "down")
+            {
+                r.cancel_press(cx);
+                let rtl = r.options.direction == ribbonkit_themes::Direction::Rtl;
+                let reverse = key == "up" || (key == "left" && !rtl) || (key == "right" && rtl);
+                let field = &r
+                    .session
+                    .definition()
+                    .resolve(id)
+                    .unwrap()
+                    .field
+                    .unwrap()
+                    .id;
+                pick = r.session.radio_neighbor(field, member, reverse);
+                cx.stop_propagation();
+                return;
+            }
             let button = match key {
                 "enter" => Some(Press::Enter),
                 "space" => Some(Press::Space),
@@ -196,7 +228,14 @@ impl Route {
             };
             if let Some(button) = button {
                 if !event.is_held {
-                    Self::arm(Some(&self.target), r, button, window, cx);
+                    Self::arm(
+                        Some(&self.target),
+                        self.member.clone(),
+                        r,
+                        button,
+                        window,
+                        cx,
+                    );
                 }
                 cx.stop_propagation();
                 return;
@@ -208,12 +247,23 @@ impl Route {
                 cx.stop_propagation();
             }
         });
+        if let (Some(next), Target::Placement(id)) = (pick, &self.target) {
+            let _ = Ribbon::propose_value(
+                &self.ribbon,
+                id.clone(),
+                FieldValue::Selected(next),
+                ValueReason::Pick,
+                window,
+                cx,
+            );
+        }
     }
 
     fn new(ribbon: &gpui::Entity<Ribbon>, target: Target, cx: &App) -> Self {
         Self {
             surface: ribbon.read(cx).surface(&target).map(|f| f.epoch),
             generation: ribbon.read(cx).generation,
+            member: None,
             ribbon: ribbon.downgrade(),
             arrow: false,
             target,
@@ -224,6 +274,7 @@ impl Route {
     // generation too, since the source behind a stable ID can change.
     fn commit(&self, click: Click, window: &mut Window, cx: &mut App) -> bool {
         let press = click.press();
+        let mut proposal = None;
         #[cfg(feature = "popup-proof")]
         let mut branch = None;
         let delivery = self.ribbon.update(cx, |r, cx| {
@@ -234,7 +285,9 @@ impl Route {
                 && (self.arrow
                     || !r.handles[&self.target].is_focused(window)
                     || !r.press.as_ref().is_some_and(|a| {
-                        a.target.as_ref() == Some(&self.target) && a.button == button
+                        a.target.as_ref() == Some(&self.target)
+                            && a.member == self.member
+                            && a.button == button
                     }))
             {
                 return None;
@@ -282,6 +335,16 @@ impl Route {
                     if r.open_menu_id() == Some(id) {
                         r.close_menu(window, cx);
                     }
+                    if let Some(field) = r.session.definition().resolve(id)?.field {
+                        let candidate = match r.session.value(&field.id)? {
+                            FieldValue::ThreeState(state) => {
+                                FieldValue::ThreeState(state.next_state())
+                            }
+                            _ => FieldValue::Selected(self.member.clone()?),
+                        };
+                        proposal = Some((id.clone(), candidate));
+                        return None;
+                    }
                     let outcome = r.session.dispatch(Input::Activate(id.clone())).ok()?;
                     if outcome.changed && !released {
                         cx.notify();
@@ -291,6 +354,17 @@ impl Route {
                 _ => unreachable!("only headers and placements receive clicks"),
             }
         });
+        if let Some((id, value)) = proposal {
+            let reason = if click == Click::Direct {
+                ValueReason::Accessibility
+            } else {
+                ValueReason::Pick
+            };
+            return matches!(
+                Ribbon::propose_value(&self.ribbon, id, value, reason, window, cx),
+                Ok(ValueOutcome::Accepted(_) | ValueOutcome::Unchanged)
+            );
+        }
         if let Ok(Some((activation, sink, body))) = delivery {
             let dismiss = activation.dismissal == ribbonkit_core::Dismissal::CloseAncestors;
             sink(activation, window, cx);
@@ -388,6 +462,19 @@ impl Ribbon {
         Route::new(ribbon, target, cx).commit(Click::Direct, window, cx)
     }
 
+    /// Select a member of a currently mounted radio set, using the same policy as pointer input.
+    pub fn select_radio(
+        ribbon: &gpui::Entity<Self>,
+        id: PlacementId,
+        member: ItemId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let mut route = Route::new(ribbon, Target::Placement(id), cx);
+        route.member = Some(member);
+        route.commit(Click::Direct, window, cx)
+    }
+
     /// Disarm without dispatching. Hosts receiving an external interruption
     /// (for example a native capture-loss notification) can forward it here.
     /// Returns whether a press was pending.
@@ -421,7 +508,20 @@ impl Ribbon {
         arrow: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        self.bind_option(element, target, rect, arrow, None, cx)
+    }
+
+    pub(super) fn bind_option(
+        &self,
+        element: Stateful<Div>,
+        target: Target,
+        rect: ribbonkit_themes::Rect,
+        arrow: bool,
+        member: Option<ItemId>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let route = Rc::new(Route {
+            member,
             arrow,
             surface: self.surface(&target).map(|f| f.epoch),
             ribbon: cx.weak_entity(),
@@ -535,7 +635,14 @@ impl Ribbon {
                             if matches!(&mouse.target, Target::Placement(id) if r.open_menu_id() == Some(id)) {
                                 r.close_menu(window, cx);
                             }
-                            Route::arm(Some(&mouse.target), r, Press::Mouse, window, cx);
+                            if let Some(member)=&mouse.member {
+                                // The roving handle is still on the previous row for this frame.
+                                // Do not let the default mouse focus step blur it on release.
+                                window.prevent_default();
+                                r.radio_focus=Some((mouse.target.clone(),member.clone()));
+                                window.focus(&r.handles[&mouse.target],cx);
+                            }
+                            Route::arm(Some(&mouse.target),mouse.member.clone(), r, Press::Mouse, window, cx);
                         }
                     } else {
                         // A stale GPUI hitbox must not take focus from the repaired target.
@@ -579,7 +686,7 @@ impl Ribbon {
                 MouseButton::Left,
                 cx.listener(move |r, _, w, cx| {
                     if live(r) {
-                        Route::arm(None, r, Press::Mouse, w, cx);
+                        Route::arm(None, None, r, Press::Mouse, w, cx);
                     } else {
                         w.prevent_default();
                     }
@@ -609,7 +716,7 @@ impl Ribbon {
                     }
                 };
                 if !event.is_held {
-                    Route::arm(None, r, button, w, cx);
+                    Route::arm(None, None, r, button, w, cx);
                 }
                 cx.stop_propagation();
             }))
@@ -761,6 +868,7 @@ mod tests {
             let item = &r.view.layout.groups[0].items[0];
             (
                 Route {
+                    member: None,
                     arrow: false,
                     surface: None,
                     ribbon: ribbon.downgrade(),

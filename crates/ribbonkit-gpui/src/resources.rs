@@ -341,6 +341,15 @@ impl Ids {
             prefix,
         }
     }
+    pub fn radio(&self, placement: &str, item: &str) -> SharedString {
+        format!(
+            "{}/placement/{}/item/{}",
+            self.prefix,
+            escape(placement),
+            escape(item)
+        )
+        .into()
+    }
     pub fn node(&self, kind: &str, id: &str) -> SharedString {
         format!("{}/{kind}/{}", self.prefix, escape(id)).into()
     }

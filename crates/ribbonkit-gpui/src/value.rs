@@ -36,6 +36,7 @@ impl Ribbon {
     ) -> Result<bool, ValueError> {
         let changed = self.session.apply_values(writes)?;
         if changed {
+            self.radio_focus = None;
             cx.notify();
         }
         Ok(changed)
@@ -55,29 +56,52 @@ impl Ribbon {
             if this.suspended {
                 return None;
             }
+            let target = ribbonkit_core::Target::Placement(placement.clone());
+            let mount = this
+                .handles
+                .contains_key(&target)
+                .then(|| this.value_mount(&target));
             Some(
                 this.session
                     .propose_value(placement, candidate, reason)
-                    .map(|p| (p, this.value_policy.clone())),
+                    .map(|p| (p, this.value_policy.clone(), target, mount)),
             )
         });
         let Ok(Some(prepared)) = prepared else {
             return Ok(ValueOutcome::Stale);
         };
-        let (proposal, policy) = prepared?;
+        let (proposal, policy, target, mount) = prepared?;
         let decision = policy.map_or(ValueDecision::Accept, |validate| {
             validate(proposal.request(), window, cx)
         });
         // The host may have replaced, suspended or destroyed the entire mount.
         ribbon
             .update(cx, |this, cx| {
+                if let Some(previous) = mount
+                    && (!this.handles.contains_key(&target)
+                        || this.value_mount(&target) != previous)
+                {
+                    // Only retire this token. A reentrant policy may have started another.
+                    let _ = this
+                        .session
+                        .resolve_value(proposal, ValueDecision::Cancel)?;
+                    return Ok(ValueOutcome::Stale);
+                }
                 let outcome = this.session.resolve_value(proposal, decision)?;
                 if let ValueOutcome::Accepted(change) = &outcome {
+                    this.radio_focus = None;
                     cx.notify();
                     cx.emit(change.clone());
                 }
                 Ok(outcome)
             })
             .unwrap_or(Ok(ValueOutcome::Stale))
+    }
+
+    fn value_mount(&self, target: &ribbonkit_core::Target) -> (Option<u64>, Option<u64>) {
+        (
+            self.temporary_epoch(),
+            self.surface(target).map(|f| f.epoch),
+        )
     }
 }

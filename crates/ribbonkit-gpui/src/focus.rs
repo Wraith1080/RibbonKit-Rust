@@ -171,6 +171,13 @@ impl Ribbon {
     }
 
     pub(super) fn set_keyboard_focus(&mut self, focused: Option<&Target>, w: &Window) {
+        if self
+            .radio_focus
+            .as_ref()
+            .is_some_and(|(key, _)| Some(key) != focused)
+        {
+            self.radio_focus = None;
+        }
         self.keyboard_focus = focused.filter(|_| w.last_input_was_keyboard()).cloned();
         self.arrow_focus = self
             .keyboard_focus

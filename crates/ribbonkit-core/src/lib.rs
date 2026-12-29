@@ -24,6 +24,7 @@ mod definition;
 mod field;
 pub mod layout;
 mod menu;
+mod options;
 pub mod reduction;
 mod session;
 mod value;
@@ -233,7 +234,9 @@ impl Placement {
     /// The primary source. Opening a menu never invokes this command.
     pub fn command_id(&self) -> Option<&CommandId> {
         match &self.control {
-            Control::Button(id) | Control::Split { primary: id, .. } => Some(id),
+            Control::Button(id) | Control::CheckBox(id) | Control::Split { primary: id, .. } => {
+                Some(id)
+            }
             _ => None,
         }
     }

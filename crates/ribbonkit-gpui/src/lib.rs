@@ -10,6 +10,7 @@ mod input;
 mod interaction_tests;
 mod menu;
 mod minimized;
+mod options;
 #[cfg(feature = "popup-proof")]
 mod popup_proof;
 mod presentation;

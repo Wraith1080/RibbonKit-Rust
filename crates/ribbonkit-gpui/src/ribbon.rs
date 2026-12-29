@@ -63,6 +63,8 @@ pub struct Ribbon {
     pub(super) entry: Option<Target>,
     pub(super) suspended: bool,
     pub(super) generation: u64,
+    pub(super) field_epoch: u64,
+    pub(super) radio_focus: Option<(Target, ribbonkit_core::ItemId)>,
     pub(super) press: Option<Rc<crate::input::Armed>>,
     pub(super) sink: Sink,
     pub(super) value_policy: Option<crate::value::Policy>,
@@ -102,6 +104,8 @@ impl Ribbon {
             entry: None,
             suspended: false,
             generation: 0,
+            field_epoch: 0,
+            radio_focus: None,
             press: None,
             sink: Rc::new(sink),
             value_policy: None,
@@ -212,6 +216,8 @@ impl Ribbon {
         self.dismiss_temporary(true, window, cx);
         self.close_flyout(true, window, cx);
         self.groups.remembered.clear();
+        self.field_epoch = self.field_epoch.wrapping_add(1);
+        self.radio_focus = None;
         self.session.replace_definition(definition);
         self.cache.prune(&self.session);
         self.refresh(window, cx);

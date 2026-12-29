@@ -13,6 +13,7 @@ param(
     [switch]$Menus,
     [switch]$Branches,
     [switch]$Splits,
+    [switch]$Options,
     [switch]$PopupProof
 )
 
@@ -892,6 +893,7 @@ try {
     $window = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($PopupProof) { & (Join-Path $PSScriptRoot 'PopupProof.ps1') }
     elseif ($Accessibility) { & (Join-Path $PSScriptRoot 'FoundationAccessibility.ps1') }
+    elseif ($Options) { & (Join-Path $PSScriptRoot 'FoundationOptions.ps1') }
     elseif ($Splits) { & (Join-Path $PSScriptRoot 'FoundationSplits.ps1') }
     elseif ($Menus) { & (Join-Path $PSScriptRoot 'FoundationMenus.ps1') }
     elseif ($Branches) { & (Join-Path $PSScriptRoot 'FoundationBranches.ps1') }

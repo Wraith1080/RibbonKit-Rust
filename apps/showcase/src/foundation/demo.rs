@@ -56,6 +56,17 @@ impl PreviewWidth {
         let width = match self {
             Self::Auto => return None,
             Self::Full => widths.next()?,
+            // Options can resize its divider or collapse before Paste reorients.
+            Self::Step
+                if ribbon
+                    .session()
+                    .selected_tab()
+                    .is_some_and(|id| id.as_str() == "tab.controls") =>
+            {
+                ribbon
+                    .first_reduced_width(&"group.splits".into())
+                    .or_else(|| widths.nth(1))?
+            }
             Self::Step => widths.nth(1)?,
             Self::Minimum => widths.next_back()?,
             Self::Overflow => (widths.next_back()? - 64.).max(1.),
@@ -225,6 +236,10 @@ impl Demo {
                     ribbon
                         .apply(
                             [
+                                Update::Enabled(
+                                    Target::Choice("spacing".into(), "medium".into()),
+                                    false,
+                                ),
                                 Update::Enabled(Target::Placement("select.objects".into()), false),
                                 Update::Enabled(Target::Placement("paste.link".into()), false),
                                 Update::Visible(Target::Placement("select.hidden".into()), false),

@@ -375,21 +375,21 @@ impl Metrics {
                     && previous
                         .buttons
                         .iter()
-                        .all(|b| b.size == b.item.size_for(tier))
+                        .all(|b| b.size == b.item.face_size(tier))
             }) {
                 continue;
             }
             let mut buttons = Vec::with_capacity(full.buttons.len());
             for (i, button) in full.buttons.iter().enumerate() {
                 let item = button.item;
-                let size = item.size_for(tier);
+                let size = item.face_size(tier);
                 // Same occurrence, same size and same caption height budget.
                 let measured = match expanded
                     .iter()
-                    .map(|(_, g)| g.buttons[i])
+                    .map(|(_, g)| &g.buttons[i])
                     .find(|b| b.size == size)
                 {
-                    Some(previous) => previous,
+                    Some(previous) => previous.clone(),
                     None => self.measure_button(item, size, session, full.limit, host)?,
                 };
                 buttons.push(measured);

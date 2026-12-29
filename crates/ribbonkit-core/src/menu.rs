@@ -9,6 +9,7 @@ pub const MAX_MENU_DEPTH: usize = 4;
 #[non_exhaustive]
 pub enum Control {
     Button(CommandId),
+    CheckBox(CommandId),
     ThreeState(FieldId),
     RadioSet(FieldId),
     TextBox {

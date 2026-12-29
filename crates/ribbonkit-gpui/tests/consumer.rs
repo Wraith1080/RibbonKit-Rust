@@ -369,7 +369,7 @@ fn dropdown_public_routes_are_scoped_to_the_mount_and_opening() {
 }
 
 #[test]
-fn unsupported_divider_keeps_headers_and_never_mounts_incomplete_commands() {
+fn unsupported_editor_keeps_headers_and_never_mounts_incomplete_commands() {
     use ribbonkit_core::{GroupReduction, Menu, MenuRow};
     use ribbonkit_themes::layout::LayoutError;
     for reduction in [GroupReduction::Fixed, GroupReduction::ResizeThenCollapse] {
@@ -387,7 +387,20 @@ fn unsupported_divider_keeps_headers_and_never_mounts_incomplete_commands() {
             )
             .into()]),
         ));
-        group.items.last_mut().unwrap().separator_before = true;
+        use ribbonkit_core::{Control, Field, FieldKind, FieldValue};
+        draft.fields.push(Field::new(
+            "size",
+            "Size",
+            FieldKind::Text,
+            FieldValue::Text("12".into()),
+        ));
+        group.items.push(Placement::with_control(
+            "editor",
+            Control::TextBox {
+                field: "size".into(),
+                read_only: false,
+            },
+        ));
         let (editor, cx) =
             app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
         cx.simulate_accessibility_activation();
@@ -403,7 +416,7 @@ fn unsupported_divider_keeps_headers_and_never_mounts_incomplete_commands() {
             );
             assert_eq!(
                 ribbon.read(a).layout_error(),
-                Some(&LayoutError::UnsupportedPlacement("options".into()))
+                Some(&LayoutError::UnsupportedPlacement("editor".into()))
             );
             for id in ["options", "action", "bold.primary"] {
                 assert!(!Ribbon::focus_placement(&ribbon, id.into(), w, a));
@@ -417,7 +430,7 @@ fn unsupported_divider_keeps_headers_and_never_mounts_incomplete_commands() {
                 assert!(!r.is_temporary_body_open());
                 r.set_minimized(false, w, cx);
                 r.apply(
-                    [Update::Visible(Target::Placement("options".into()), false)],
+                    [Update::Visible(Target::Placement("editor".into()), false)],
                     w,
                     cx,
                 )
@@ -1342,5 +1355,189 @@ fn branch_delivery_can_replace_a_four_level_path_without_dismissing_the_new_menu
             );
             assert_eq!(*previous.get_or_insert(sample), sample);
         }
+    });
+}
+
+#[test]
+fn options_share_state_and_one_radio_tab_stop_without_remeasurement() {
+    use ribbonkit_core::{CheckState, ChoiceCatalog, ChoiceItem, Field, FieldKind, FieldValue};
+    let mut draft = Arc::try_unwrap(definition()).unwrap().into_draft();
+    let spacing =
+        ChoiceCatalog::new(["single", "medium", "double"].map(|id| ChoiceItem::new(id, id)));
+    draft.fields = vec![
+        Field::new(
+            "spacing",
+            "Line spacing",
+            FieldKind::Choice(spacing),
+            FieldValue::Selected("single".into()),
+        ),
+        Field::new(
+            "mixed",
+            "Mixed",
+            FieldKind::ThreeState,
+            FieldValue::ThreeState(CheckState::Mixed),
+        ),
+    ];
+    let group = &mut draft.tabs[0].groups[0];
+    let mut radio = Placement::radio_set("lines", "spacing");
+    radio.separator_before = true;
+    group.items.extend([
+        Placement::check_box("check", "format.bold"),
+        Placement::three_state("mixed", "mixed"),
+        radio,
+    ]);
+    let mut app = TestAppContext::single();
+    let (editor, cx) =
+        app.add_window_view(|w, cx| Editor::new(Arc::new(draft.build().unwrap()), w, cx));
+    cx.simulate_accessibility_activation();
+    let (ribbon, before) = cx.update(|w, a| {
+        w.draw(a).clear(a);
+        let ribbon = editor.read(a).ribbon.clone();
+        let before = ribbon.read(a).diagnostics().unwrap().requests;
+        ribbon.update(a, |r, cx| {
+            r.apply(
+                [
+                    Update::Enabled(Target::Choice("spacing".into(), "medium".into()), false),
+                    Update::Checked("format.bold".into(), true),
+                ],
+                w,
+                cx,
+            )
+            .unwrap();
+            assert_eq!(
+                r.session().check_state(&"check".into()),
+                Some(CheckState::On)
+            );
+        });
+        assert!(Ribbon::activate_placement(&ribbon, "check".into(), w, a));
+        assert_eq!(
+            ribbon
+                .read(a)
+                .session()
+                .placement_state(&"bold.favorite".into())
+                .unwrap()
+                .checked,
+            Some(false)
+        );
+        assert!(Ribbon::activate_placement(
+            &ribbon,
+            "bold.primary".into(),
+            w,
+            a
+        ));
+        assert_eq!(
+            ribbon.read(a).session().check_state(&"check".into()),
+            Some(CheckState::On)
+        );
+        assert!(Ribbon::activate_placement(&ribbon, "mixed".into(), w, a));
+        assert_eq!(
+            ribbon.read(a).session().check_state(&"mixed".into()),
+            Some(CheckState::Off)
+        );
+        assert!(!Ribbon::select_radio(
+            &ribbon,
+            "lines".into(),
+            "medium".into(),
+            w,
+            a
+        ));
+        assert!(!Ribbon::select_radio(
+            &ribbon,
+            "mixed".into(),
+            "single".into(),
+            w,
+            a
+        ));
+        assert!(Ribbon::focus_placement(&ribbon, "mixed".into(), w, a));
+        w.draw(a).clear(a);
+        w.focus_next(a);
+        assert_eq!(
+            ribbon.read(a).focused_target(w),
+            Some(Target::Placement("lines".into()))
+        );
+        (ribbon, before)
+    });
+    for (key, expected) in [
+        ("right", "double"),
+        ("down", "single"),
+        ("up", "double"),
+        ("left", "single"),
+    ] {
+        cx.simulate_keystrokes(key);
+        cx.update(|_, a| {
+            assert_eq!(
+                ribbon.read(a).session().selected_item(&"spacing".into()),
+                Some(&expected.into())
+            )
+        });
+    }
+    cx.update(|w, a| {
+        assert!(Ribbon::select_radio(
+            &ribbon,
+            "lines".into(),
+            "double".into(),
+            w,
+            a
+        ));
+        assert!(Ribbon::select_radio(
+            &ribbon,
+            "lines".into(),
+            "double".into(),
+            w,
+            a
+        ));
+        assert_eq!(
+            ribbon.read(a).session().revision(&"spacing".into()),
+            Some(5)
+        );
+        w.draw(a).clear(a);
+        w.focus_next(a);
+        assert_eq!(
+            ribbon.read(a).focused_target(w),
+            Some(Target::Placement("font.launcher".into()))
+        );
+        assert_eq!(editor.read(a).clicks, ["check", "bold.primary"]);
+        assert_eq!(ribbon.read(a).diagnostics().unwrap().requests, before);
+        ribbon.update(a, |r, cx| {
+            r.apply(
+                [Update::Enabled(
+                    Target::Choice("spacing".into(), "medium".into()),
+                    true,
+                )],
+                w,
+                cx,
+            )
+            .unwrap();
+            r.set_direction(Direction::Rtl, cx);
+        });
+        w.draw(a).clear(a);
+        assert!(Ribbon::focus_placement(&ribbon, "lines".into(), w, a));
+    });
+    cx.simulate_keystrokes("right");
+    cx.update(|w, a| {
+        assert_eq!(
+            ribbon.read(a).session().selected_item(&"spacing".into()),
+            Some(&"medium".into())
+        );
+        ribbon.update(a, |r, cx| {
+            let mount = cx.weak_entity();
+            r.set_value_policy(move |_, w, a| {
+                mount
+                    .update(a, |r, cx| r.set_minimized(true, w, cx))
+                    .unwrap();
+                ribbonkit_core::ValueDecision::Accept
+            });
+        });
+        assert!(!Ribbon::select_radio(
+            &ribbon,
+            "lines".into(),
+            "single".into(),
+            w,
+            a
+        ));
+        assert_eq!(
+            ribbon.read(a).session().selected_item(&"spacing".into()),
+            Some(&"medium".into())
+        );
     });
 }

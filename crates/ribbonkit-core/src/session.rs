@@ -475,6 +475,21 @@ impl RibbonSession {
         {
             state.restrict(*source);
         }
+        if let PlacementRef::Item(item) = route.placement
+            && let crate::Control::RadioSet(field) = &item.control
+        {
+            let mut visible = false;
+            let mut enabled = false;
+            for (_, available) in self.radio_items(field) {
+                visible = true;
+                enabled |= available;
+                if enabled {
+                    break;
+                }
+            }
+            state.visible &= visible;
+            state.enabled &= enabled;
+        }
         state
     }
 }

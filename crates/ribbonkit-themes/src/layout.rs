@@ -215,8 +215,18 @@ pub struct ItemBox {
     /// Allocated label box. Small with an icon has no visible text.
     pub label: Option<Rect>,
     pub parts: ItemParts,
+    /// Ordered radio hit regions, including disabled choices.
+    pub radios: Vec<RadioBox>,
     /// Non-interactive line before the first item in a new column.
     pub divider: Option<Rect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadioBox {
+    pub id: ribbonkit_core::ItemId,
+    pub target: Rect,
+    pub indicator: Rect,
+    pub label: Rect,
 }
 
 /// A dropdown has one hit target (the entire button).
@@ -225,6 +235,8 @@ pub struct ItemBox {
 pub enum ItemParts {
     #[default]
     Button,
+    CheckBox,
+    RadioSet,
     DropDown {
         chevron: Rect,
     },
@@ -247,6 +259,7 @@ impl ItemBox {
             icon: None,
             label: None,
             parts: ItemParts::Button,
+            radios: Vec::new(),
             divider: None,
         }
     }
@@ -254,7 +267,7 @@ impl ItemBox {
     /// Apply the same group translation or mirror to all regions.
     pub fn map_rects(&self, map: impl Fn(Rect) -> Rect) -> Self {
         let parts = match self.parts {
-            ItemParts::Button => ItemParts::Button,
+            ItemParts::Button | ItemParts::CheckBox | ItemParts::RadioSet => self.parts,
             ItemParts::DropDown { chevron } => ItemParts::DropDown {
                 chevron: map(chevron),
             },
@@ -279,6 +292,16 @@ impl ItemBox {
             icon: self.icon.map(&map),
             label: self.label.map(&map),
             divider: self.divider.map(&map),
+            radios: self
+                .radios
+                .iter()
+                .map(|r| RadioBox {
+                    id: r.id.clone(),
+                    target: map(r.target),
+                    indicator: map(r.indicator),
+                    label: map(r.label),
+                })
+                .collect(),
             parts,
         }
     }
@@ -469,7 +492,13 @@ impl Metrics {
         let mut buttons = Vec::with_capacity(group.items.len());
         for item in &group.items {
             if visible(&item.id) {
-                buttons.push(self.measure_button(item, item.size, session, limit, host)?);
+                buttons.push(self.measure_button(
+                    item,
+                    item.face_size(GroupTier::Full),
+                    session,
+                    limit,
+                    host,
+                )?);
             }
         }
         self.compose(group, launcher, band, limit, buttons, GroupTier::Full)
@@ -545,6 +574,62 @@ impl Metrics {
         let large = size == ControlSize::Large;
         let has_icon = host.has_icon_for(item, size);
         let split = self.split(size);
+        if matches!(
+            item.control,
+            Control::CheckBox(_) | Control::ThreeState(_) | Control::RadioSet(_)
+        ) {
+            let input = self.input();
+            let mut labels = Vec::new();
+            let mut extent = Size::default();
+            let mut measure = |target: Target, label: &Label| -> Result<Size, LayoutError> {
+                let size = TextRequest {
+                    target: &target,
+                    label,
+                    font: self.font,
+                    wrap: None,
+                }
+                .measure(host, TextRole::FieldLabel)?;
+                extent.width = extent.width.max(size.width);
+                extent.height = extent.height.max(size.height);
+                Ok(size)
+            };
+            if let Control::RadioSet(field) = &item.control {
+                for (choice, _) in session.radio_items(field) {
+                    let size = measure(
+                        Target::Choice(field.clone(), choice.id.clone()),
+                        &choice.label,
+                    )?;
+                    labels.push((choice.id.clone(), size));
+                }
+            } else {
+                measure(Target::Placement(item.id.clone()), label)?;
+            }
+            let cell = Size::new(
+                (extent.width + input.indicator + 3. * b.medium_gap).max(self.minimum_target()),
+                (extent.height + 2.)
+                    .max(input.min_height)
+                    .min(limit.unwrap_or(f32::INFINITY)),
+            );
+            let count = labels.len().max(1);
+            let rows =
+                count.min(limit.map_or(3, |h| ((h / cell.height).floor() as usize).clamp(1, 3)));
+            let outer = Size::new(
+                cell.width * count.div_ceil(rows) as f32,
+                cell.height * rows as f32,
+            );
+            return Ok(MeasuredButton {
+                face: Face::Option,
+                item,
+                size,
+                outer,
+                padding: Insets::default(),
+                icon: input.indicator,
+                gap: b.medium_gap,
+                text: Some(extent),
+                radios: labels,
+                rows,
+            });
+        }
         let face = match &item.control {
             Control::Button(_) => Face::Button,
             Control::DropDown { .. } => Face::DropDown,
@@ -642,7 +727,7 @@ impl Metrics {
                     .max(split.primary_min_width)
                     .max(split.chevron.width + padding.horizontal());
             }
-            Face::Vertical | Face::Button => {}
+            Face::Vertical | Face::Button | Face::Option => {}
         }
         let mut target = self.button_size(size, measured);
         target.height = target.height.min(max_height);
@@ -651,6 +736,8 @@ impl Metrics {
             item,
             size,
             outer: target.padded(b.outer_margin),
+            radios: Vec::new(),
+            rows: 1,
             padding,
             icon,
             gap,
@@ -689,14 +776,17 @@ struct MeasuredGroup<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Face {
+    Option,
     Button,
     DropDown,
     Horizontal,
     Vertical,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct MeasuredButton<'a> {
+    radios: Vec<(ribbonkit_core::ItemId, Size)>,
+    rows: usize,
     face: Face,
     item: &'a Placement,
     size: ControlSize,
@@ -800,6 +890,42 @@ impl MeasuredGroup<'_> {
 
 impl MeasuredButton<'_> {
     fn arrange(&self, m: &Metrics, column: usize, outer: Rect) -> ButtonBox {
+        if self.face == Face::Option {
+            let mut button = ButtonBox::new(self.item.id.clone(), column, outer, outer, outer);
+            let regions = |cell: Rect, text: Size| {
+                let mut indicator = cell.centered(Size::new(self.icon, self.icon));
+                indicator.start = cell.start + self.gap;
+                let mut label = cell.centered(text);
+                label.start = indicator.start + self.icon + self.gap;
+                (indicator, label)
+            };
+            if self.radios.is_empty() {
+                button.parts = ItemParts::CheckBox;
+                let (indicator, label) = regions(outer, self.text.unwrap());
+                button.icon = Some(indicator);
+                button.label = Some(label);
+            } else {
+                button.parts = ItemParts::RadioSet;
+                let width = outer.width / self.radios.len().div_ceil(self.rows) as f32;
+                let height = outer.height / self.rows as f32;
+                for (i, (id, text)) in self.radios.iter().enumerate() {
+                    let target = Rect::new(
+                        outer.start + (i / self.rows) as f32 * width,
+                        outer.top + (i % self.rows) as f32 * height,
+                        width,
+                        height,
+                    );
+                    let (indicator, label) = regions(target, *text);
+                    button.radios.push(RadioBox {
+                        id: id.clone(),
+                        target,
+                        indicator,
+                        label,
+                    });
+                }
+            }
+            return button;
+        }
         let target = outer.inset(m.button.outer_margin);
         let chrome = target.inset(Insets::symmetric(m.chrome_margin, m.chrome_margin));
         let mut content = chrome.inset(self.padding);
