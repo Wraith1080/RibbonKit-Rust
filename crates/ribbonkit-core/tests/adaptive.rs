@@ -45,6 +45,7 @@ fn clipboard_uses_the_last_declared_size_and_opens_at_full_size() {
     let mut home = Tab::new("home", "Home");
     home.groups.push(clipboard);
     let definition = RibbonDraft {
+        fields: Vec::new(),
         commands: vec![painter, cut, copy, paste],
         tabs: vec![home],
     }

@@ -12,7 +12,7 @@
 //! font.items.push(Placement::new("bold.primary", bold.id.clone()));
 //! let mut home = Tab::new("tab.home", "Home");
 //! home.groups.push(font);
-//! let ribbon = RibbonDraft { commands: vec![bold], tabs: vec![home] }.build()?;
+//! let ribbon = RibbonDraft { commands: vec![bold], tabs: vec![home], ..Default::default() }.build()?;
 //! let item = ribbon.resolve(&"bold.primary".into()).unwrap();
 //! assert_eq!(item.command.unwrap().label.fallback, "Bold");
 //! # Ok::<(), ribbonkit_core::DefinitionErrors>(())
@@ -21,10 +21,20 @@
 #![forbid(unsafe_code)]
 
 mod definition;
+mod field;
 pub mod layout;
 mod menu;
 pub mod reduction;
 mod session;
+mod value;
+
+pub use field::{
+    CheckState, ChoiceCatalog, ChoiceCategory, ChoiceItem, Field, FieldKind, FieldValue,
+    ValueProblem,
+};
+pub use value::{
+    ValueChanged, ValueDecision, ValueError, ValueOutcome, ValueProposal, ValueReason, ValueRequest,
+};
 
 pub use definition::{
     DefinitionError, DefinitionErrorKind, DefinitionErrors, Location, MenuPath, PlacementRef,
@@ -77,6 +87,8 @@ id_type!(TabId);
 id_type!(GroupId);
 id_type!(PlacementId);
 id_type!(SectionId);
+id_type!(FieldId);
+id_type!(ItemId);
 
 /// The host supplies localized text. IDs and asset keys never depend on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,14 +234,26 @@ impl Placement {
     pub fn command_id(&self) -> Option<&CommandId> {
         match &self.control {
             Control::Button(id) | Control::Split { primary: id, .. } => Some(id),
-            Control::DropDown { .. } => None,
+            _ => None,
         }
     }
 
     pub fn menu(&self) -> Option<&Menu> {
         match &self.control {
-            Control::Button(_) => None,
             Control::DropDown { menu, .. } | Control::Split { menu, .. } => Some(menu),
+            _ => None,
+        }
+    }
+
+    /// Field bindings are independent of command bindings.
+    pub fn field_id(&self) -> Option<&FieldId> {
+        match &self.control {
+            Control::ThreeState(id)
+            | Control::RadioSet(id)
+            | Control::Gallery(id)
+            | Control::TextBox { field: id, .. }
+            | Control::ComboBox { field: id, .. } => Some(id),
+            _ => None,
         }
     }
 
@@ -365,5 +389,6 @@ impl Tab {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RibbonDraft {
     pub commands: Vec<Command>,
+    pub fields: Vec<Field>,
     pub tabs: Vec<Tab>,
 }

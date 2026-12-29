@@ -1,6 +1,7 @@
 use crate::{
-    Command, CommandId, CommandKind, Control, Group, GroupId, Label, Launcher, MAX_MENU_DEPTH,
-    Menu, MenuEntry, MenuRow, Placement, PlacementId, RibbonDraft, Tab, TabId,
+    ChoiceItem, Command, CommandId, CommandKind, Control, Field, FieldId, FieldKind, Group,
+    GroupId, ItemId, Label, Launcher, MAX_MENU_DEPTH, Menu, MenuEntry, MenuRow, Placement,
+    PlacementId, RibbonDraft, Tab, TabId, ValueProblem,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -37,6 +38,15 @@ impl fmt::Debug for MenuPath {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Location {
     Command(usize),
+    Field(usize),
+    Category {
+        field: usize,
+        category: usize,
+    },
+    Choice {
+        field: usize,
+        item: usize,
+    },
     Tab(usize),
     Group {
         tab: usize,
@@ -68,6 +78,12 @@ pub enum DefinitionErrorKind {
     BlankMenuHelp,
     MenuExtentOverflow,
     InvalidCommandReference,
+    InvalidFieldReference,
+    UnknownField,
+    IncompatibleField,
+    InvalidDefault(ValueProblem),
+    UnknownCategory,
+    BlankChoiceDescription,
     UnknownCommand,
     ToggleLauncher,
     MenuTooDeep,
@@ -76,7 +92,7 @@ pub enum DefinitionErrorKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefinitionError {
     pub location: Location,
-    /// For reference errors this is the offending command ID.
+    /// For reference errors this is the offending source or category ID.
     pub id: String,
     pub kind: DefinitionErrorKind,
 }
@@ -133,8 +149,9 @@ pub struct ResolvedPlacement<'a> {
     pub tab: &'a Tab,
     pub group: &'a Group,
     pub placement: PlacementRef<'a>,
-    /// Absent for pure openers, branches and event-only launchers.
+    /// Absent for fields, pure openers, branches and event-only launchers.
     pub command: Option<&'a Command>,
+    pub field: Option<&'a Field>,
     /// The authored label, falling back to the source for command presentations.
     pub label: &'a Label,
     /// The dropdown or split owning this menu row. Absent for top-level items.
@@ -163,11 +180,35 @@ pub struct RibbonDefinition {
 struct Index {
     sources: HashMap<Arc<str>, Location>,
     placements: HashMap<Arc<str>, Location>,
+    // One item namespace per choice source, independent of the source index.
+    choices: HashMap<FieldId, HashMap<Arc<str>, Location>>,
 }
 
 impl RibbonDefinition {
     pub fn commands(&self) -> &[Command] {
         &self.draft.commands
+    }
+
+    pub fn fields(&self) -> &[Field] {
+        &self.draft.fields
+    }
+
+    pub fn field(&self, id: &FieldId) -> Option<&Field> {
+        match *self.index.sources.get(id.as_str())? {
+            Location::Field(index) => Some(&self.draft.fields[index]),
+            _ => None,
+        }
+    }
+
+    pub fn choice(&self, field: &FieldId, id: &ItemId) -> Option<&ChoiceItem> {
+        let &Location::Choice { field, item } = self.index.choices.get(field)?.get(id.as_str())?
+        else {
+            return None;
+        };
+        let FieldKind::Choice(catalog) = &self.draft.fields[field].kind else {
+            return None;
+        };
+        Some(&catalog.items[item])
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -237,12 +278,20 @@ impl RibbonDefinition {
             PlacementRef::Launcher(launcher) => launcher.command.as_ref(),
         }
         .and_then(|key| self.command(key));
-        let label = placement.label().or_else(|| command.map(|c| &c.label))?;
+        let field = match placement {
+            PlacementRef::Item(item) => item.field_id().and_then(|id| self.field(id)),
+            _ => None,
+        };
+        let label = placement
+            .label()
+            .or_else(|| command.map(|c| &c.label))
+            .or_else(|| field.map(|f| &f.label))?;
         Some(ResolvedPlacement {
             tab,
             group,
             placement,
             command,
+            field,
             label,
             menu_root,
             branches,
@@ -272,6 +321,9 @@ impl RibbonDraft {
         for (i, command) in self.commands.iter().enumerate() {
             validator.register(&command.id.0, Location::Command(i), Some(&command.label));
         }
+        for (i, field) in self.fields.iter().enumerate() {
+            validator.field(i, field);
+        }
         for (tab, page) in self.tabs.iter().enumerate() {
             validator.register(&page.id.0, Location::Tab(tab), Some(&page.label));
             for (group, section) in page.groups.iter().enumerate() {
@@ -285,6 +337,9 @@ impl RibbonDraft {
                     validator.register(&entry.id.0, at, PlacementRef::Item(entry).label());
                     if let Some(id) = entry.command_id() {
                         validator.check_reference(&self.commands, id, at);
+                    }
+                    if let Some(id) = entry.field_id() {
+                        validator.field_reference(&self.fields, id, &entry.control, at);
                     }
                     if let Some(menu) = entry.menu() {
                         validator.menu(&self.commands, menu, &entry.id, at);
@@ -366,6 +421,82 @@ impl Validator {
         if label.is_some_and(|label| label.fallback.trim().is_empty()) {
             self.report(at, id, kind);
         }
+    }
+
+    fn field(&mut self, index: usize, field: &Field) {
+        let at = Location::Field(index);
+        self.register(&field.id.0, at, Some(&field.label));
+        let mut items = HashMap::new();
+        if let FieldKind::Choice(catalog) = &field.kind {
+            let mut categories = HashMap::new();
+            for (category, section) in catalog.categories.iter().enumerate() {
+                let at = Location::Category {
+                    field: index,
+                    category,
+                };
+                if let Err(kind) = Self::declare(&mut categories, &section.id.0, at) {
+                    self.report(at, section.id.as_str(), kind);
+                }
+                self.check_label(
+                    Some(&section.label),
+                    section.id.as_str(),
+                    at,
+                    DefinitionErrorKind::BlankLabel,
+                );
+            }
+            for (item, choice) in catalog.items.iter().enumerate() {
+                let at = Location::Choice { field: index, item };
+                let id = choice.id.as_str();
+                if let Err(kind) = Self::declare(&mut items, &choice.id.0, at) {
+                    self.report(at, id, kind);
+                }
+                self.check_label(Some(&choice.label), id, at, DefinitionErrorKind::BlankLabel);
+                self.check_label(
+                    choice.secondary.as_ref(),
+                    id,
+                    at,
+                    DefinitionErrorKind::BlankChoiceDescription,
+                );
+                if let Some(category) = &choice.category
+                    && !categories.contains_key(category.as_str())
+                {
+                    self.report(at, category.as_str(), DefinitionErrorKind::UnknownCategory);
+                }
+                for key in [&choice.icon, &choice.visual_key].into_iter().flatten() {
+                    if !valid_id(key) {
+                        self.report(at, key, DefinitionErrorKind::InvalidId);
+                    }
+                }
+            }
+        }
+        if let Err(problem) = field
+            .kind
+            .validate(&field.default, |id| items.contains_key(id.as_str()))
+        {
+            self.report(
+                at,
+                field.id.as_str(),
+                DefinitionErrorKind::InvalidDefault(problem),
+            );
+        }
+        if !items.is_empty() {
+            self.index.choices.insert(field.id.clone(), items);
+        }
+    }
+
+    fn field_reference(&mut self, fields: &[Field], id: &FieldId, control: &Control, at: Location) {
+        let id = id.as_str();
+        let problem = if !valid_id(id) {
+            DefinitionErrorKind::InvalidFieldReference
+        } else if let Some(&Location::Field(index)) = self.index.sources.get(id) {
+            if fields[index].kind.supports(control) {
+                return;
+            }
+            DefinitionErrorKind::IncompatibleField
+        } else {
+            DefinitionErrorKind::UnknownField
+        };
+        self.report(at, id, problem);
     }
 
     fn menu(&mut self, commands: &[Command], menu: &Menu, owner: &PlacementId, at: Location) {

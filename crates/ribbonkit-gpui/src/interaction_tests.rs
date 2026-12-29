@@ -343,6 +343,7 @@ fn draft() -> RibbonDraft {
     last.items.push(Placement::new("paste", "edit"));
     home.groups = vec![group, last];
     RibbonDraft {
+        fields: Vec::new(),
         commands: vec![
             Command::new("toggle", "Bold", CommandKind::Toggle),
             Command::new("edit", "Edit", CommandKind::Action),

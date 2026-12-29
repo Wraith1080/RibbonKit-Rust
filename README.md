@@ -4,9 +4,11 @@ The workspace contains a framework-independent ribbon model, an Office 2024 them
 
 ## Author a ribbon
 
-The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, tabs, groups, placements and group launchers. Use `RibbonDraft::validate` to check an edit or `RibbonDraft::build` to validate and create an immutable definition. The [consumer tests](crates/ribbonkit-core/tests/authoring.rs) show how two placements of Bold share a command while keeping different icons and sizes.
+The [core library](crates/ribbonkit-core/src/lib.rs) defines commands, fields, tabs, groups, placements and group launchers. Use `RibbonDraft::validate` to check an edit or `RibbonDraft::build` to validate and create an immutable definition. The [consumer tests](crates/ribbonkit-core/tests/authoring.rs) show how two placements of Bold share a command while keeping different icons and sizes.
 
 Share an `Arc<RibbonDefinition>` across windows and create one [RibbonSession](crates/ribbonkit-core/src/session.rs) per window. Use `apply` to update several flags together and `dispatch` to process user input. Deliver any returned activation to your `CommandHost` even when `changed` is false. A click can run a command without changing the ribbon. The [session tests](crates/ribbonkit-core/tests/session.rs) show how to replace or cancel a binding during a click.
+
+For field-backed controls, use `RibbonDraft.fields` and bind placements by `FieldId`. The [field examples](fixtures/fields.rs) show shared text, a three-state check and choices identified by `ItemId`. Read committed values with `value` or `placement_value`. Use `apply_values` for atomic host writes. The [M4-G model](docs/m4.md#m4-g-results) is available for testing. Visible field controls arrive in later slices.
 
 Groups default to fixed sizing. To author alternatives, set `Group.reduction` and `Placement.reduced_sizes`. Keep the full size in `Placement.size`. See [M3-A authoring and literal migration](docs/m3.md#authoring-api) and the [portable solver](crates/ribbonkit-core/src/reduction.rs) for examples with supplied widths.
 
@@ -37,6 +39,8 @@ Enable the [minimize toggle and header double-click](crates/ribbonkit-gpui/src/m
 ## Mount the GPUI ribbon
 
 The [independent editor example](crates/ribbonkit-gpui/tests/consumer.rs) builds a definition, creates one `Entity<Ribbon>` per window and mounts it with `.child(self.ribbon.clone())`. Supply a stable instance key and accessible name through `RibbonOptions::try_new`. Provide translations and application SVG paths in `RibbonResources`. The view owns its session. Query it with `session()` and make host writes through `apply`. Use a weak editor handle in the activation callback and deliver each activation once. See [M2-D input and focus](docs/m2.md#m2-d-input-and-focus) for host shortcuts and capture limitations.
+
+For user edits, call `Ribbon::propose_value` with a weak ribbon handle from outside the ribbon update. Valid input is accepted by default. Use `set_value_policy` to validate or canonicalize it synchronously. Subscribe to `ribbonkit_core::ValueChanged` for accepted changes. Host writes, repeated values and obsolete replies issue no change event or command. See the [host transaction tests](crates/ribbonkit-gpui/tests/fields.rs).
 
 Pass the language tag to `RibbonResources::new`. Use `tab_list_name` for the strip, `text` for label keys and `accessible_name` for an explicit spoken name. Call `set_resources` and `set_name` on a live mount to change language. Set the layout direction independently. See the [host catalogs](apps/showcase/src/foundation/languages.rs) and [M2-E Windows checks](docs/m2.md#m2-e-accessibility-and-language).
 

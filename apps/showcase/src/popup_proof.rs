@@ -42,6 +42,7 @@ impl ProofScene {
         tab.groups.push(group);
         let definition = Arc::new(
             RibbonDraft {
+                fields: Vec::new(),
                 tabs: vec![tab],
                 commands,
             }

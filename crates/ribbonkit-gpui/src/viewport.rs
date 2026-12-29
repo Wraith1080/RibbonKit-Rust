@@ -580,6 +580,7 @@ mod tests {
                     .collect();
                 tabs[0].groups.push(group);
                 let definition = RibbonDraft {
+                    fields: Vec::new(),
                     tabs,
                     commands: vec![Command::new("edit", "Edit", CommandKind::Action)],
                 }
@@ -725,6 +726,7 @@ mod tests {
                     .collect();
                 tabs[0].groups.push(group);
                 let def = RibbonDraft {
+                    fields: Vec::new(),
                     tabs,
                     commands: vec![Command::new("edit", "Edit", CommandKind::Action)],
                 }

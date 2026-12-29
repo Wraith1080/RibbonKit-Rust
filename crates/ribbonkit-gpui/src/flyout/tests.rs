@@ -48,6 +48,7 @@ fn draft() -> RibbonDraft {
         home.groups.push(group);
     }
     RibbonDraft {
+        fields: Vec::new(),
         tabs: vec![home, Tab::new("view", "View")],
         commands: vec![
             Command::new("action", "Long command", CommandKind::Action),

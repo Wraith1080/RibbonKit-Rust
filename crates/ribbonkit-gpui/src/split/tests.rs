@@ -29,6 +29,7 @@ fn session() -> RibbonSession {
     tab.groups.push(group);
     RibbonSession::new(
         RibbonDraft {
+            fields: Vec::new(),
             tabs: vec![tab],
             commands: vec![
                 Command::new("toggle", "Show guides", CommandKind::Toggle),

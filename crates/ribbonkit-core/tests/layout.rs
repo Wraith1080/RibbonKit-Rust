@@ -19,6 +19,7 @@ fn composition_is_explicit_and_survives_a_draft_round_trip() {
     let mut tab = Tab::new("home", "Home");
     tab.groups.push(group);
     let draft = RibbonDraft {
+        fields: Vec::new(),
         commands: vec![command],
         tabs: vec![tab],
     };

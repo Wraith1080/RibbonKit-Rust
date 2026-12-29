@@ -121,6 +121,7 @@ fn empty_containers_and_unused_sources_are_valid() {
     let mut tab = Tab::new("view", "View");
     tab.groups.push(Group::new("empty", "Empty"));
     let draft = RibbonDraft {
+        fields: Vec::new(),
         commands: vec![Command::new("future", "Future", CommandKind::Action)],
         tabs: vec![tab],
     };

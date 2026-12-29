@@ -39,6 +39,7 @@ fn marker_and_foreground_have_independent_deadlines_and_retarget_from_paint() {
 
 fn fixture(w: &mut Window, cx: &mut Context<Ribbon>, log: Rc<RefCell<Vec<String>>>) -> Ribbon {
     let mut draft = RibbonDraft {
+        fields: Vec::new(),
         commands: vec![Command::new("edit", "Edit", CommandKind::Action)],
         ..Default::default()
     };

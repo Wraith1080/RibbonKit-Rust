@@ -60,7 +60,9 @@ impl Measure for Fixture {
                     self.medium
                 }
             }
-            Target::Command(_) => panic!("expected a placement-specific request"),
+            Target::Command(_) | Target::Field(_) | Target::Choice(..) => {
+                panic!("expected a placement-specific request")
+            }
         }
     }
 
@@ -93,6 +95,7 @@ fn draft(sizes: &[ControlSize]) -> RibbonDraft {
     let mut home = Tab::new("home", "Home");
     home.groups.push(group);
     RibbonDraft {
+        fields: Vec::new(),
         commands: vec![Command::new("edit", "Edit", CommandKind::Toggle)],
         tabs: vec![home, Tab::new("view", "View")],
     }
@@ -138,6 +141,47 @@ fn typed_presentations_are_measured_only_when_visible_in_both_plans() {
         assert!(metrics.measure_classic(&session, &mut host).is_ok());
         assert!(!host.measured.contains(&Target::Placement("extra".into())));
     }
+}
+
+#[test]
+fn unsupported_field_bindings_never_become_executable_buttons() {
+    use ribbonkit_core::{Control, Field, FieldKind, FieldValue};
+    let mut draft = draft(&[Large]);
+    draft.fields.push(Field::new(
+        "size",
+        "Size",
+        FieldKind::Text,
+        FieldValue::Text("12".into()),
+    ));
+    draft.tabs[0].groups[0].items.push(Placement::with_control(
+        "editor",
+        Control::TextBox {
+            field: "size".into(),
+            read_only: false,
+        },
+    ));
+    let mut session = RibbonSession::new(draft.build().unwrap());
+    let mut host = Fixture::default();
+    let metrics = metrics(Density::Compact);
+    let unsupported = LayoutError::UnsupportedPlacement("editor".into());
+    assert_eq!(
+        metrics.layout(&session, &mut host).err(),
+        Some(unsupported.clone())
+    );
+    assert_eq!(
+        metrics.measure_classic(&session, &mut host).err(),
+        Some(unsupported)
+    );
+    session
+        .apply([Update::Visible(Target::Field("size".into()), false)])
+        .unwrap();
+    assert_eq!(
+        metrics.layout(&session, &mut host).unwrap().groups[0]
+            .items
+            .len(),
+        1
+    );
+    assert!(metrics.measure_classic(&session, &mut host).is_ok());
 }
 
 fn layout(m: &Metrics, session: &RibbonSession) -> RibbonLayout {

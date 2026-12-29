@@ -739,6 +739,7 @@ mod tests {
             let mut tab = Tab::new("home", "Home");
             tab.groups.push(group);
             let def = RibbonDraft {
+                fields: Vec::new(),
                 tabs: vec![tab, Tab::new("view", "View")],
                 commands: vec![Command::new("copy", "Copy", CommandKind::Action)],
             }

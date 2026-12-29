@@ -17,6 +17,7 @@ mod resources;
 mod ribbon;
 mod split;
 mod transitions;
+mod value;
 mod view;
 mod viewport;
 

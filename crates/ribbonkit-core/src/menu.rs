@@ -1,6 +1,6 @@
 //! Owned menu data. Only command rows, branch rows and their root placements
 //! have occurrence IDs. The heading and section dividers are never actions.
-use crate::{CommandId, Label, PlacementId, SectionId};
+use crate::{CommandId, FieldId, Label, PlacementId, SectionId};
 
 /// Includes the root menu. Each level can contain any number of siblings.
 pub const MAX_MENU_DEPTH: usize = 4;
@@ -9,6 +9,17 @@ pub const MAX_MENU_DEPTH: usize = 4;
 #[non_exhaustive]
 pub enum Control {
     Button(CommandId),
+    ThreeState(FieldId),
+    RadioSet(FieldId),
+    TextBox {
+        field: FieldId,
+        read_only: bool,
+    },
+    ComboBox {
+        field: FieldId,
+        editable: bool,
+    },
+    Gallery(FieldId),
     DropDown {
         label: Label,
         menu: Menu,

@@ -71,6 +71,7 @@ fn session(items: Vec<Placement>) -> RibbonSession {
     home.groups.push(group);
     RibbonSession::new(
         RibbonDraft {
+            fields: Vec::new(),
             commands: vec![
                 Command::new("paste", "Paste", CommandKind::Action),
                 Command::new("tall", "Tall", CommandKind::Toggle),

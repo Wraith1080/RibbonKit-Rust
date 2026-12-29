@@ -26,6 +26,7 @@ pub fn editor() -> RibbonDraft {
     let mut home = Tab::new("tab.home", "Home");
     home.groups = vec![font, favorites];
     RibbonDraft {
+        fields: Vec::new(),
         commands: vec![bold, paste, options],
         tabs: vec![home, Tab::new("tab.view", "View")],
     }

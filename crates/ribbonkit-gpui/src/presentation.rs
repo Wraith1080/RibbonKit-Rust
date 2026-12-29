@@ -317,7 +317,9 @@ impl Measurer<'_> {
             }
             Target::Group(id) => ids.node("group", id.as_str()),
             Target::Tab(id) => ids.node("tab", id.as_str()),
-            Target::Command(_) => unreachable!("sources have no view"),
+            Target::Command(_) | Target::Field(_) | Target::Choice(..) => {
+                unreachable!("sources have no view")
+            }
         };
         let (mut display, name) = self.options.resources.label(&source, label);
         // A queued request for a previous binding must not reach the new

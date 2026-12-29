@@ -65,6 +65,7 @@ pub struct Ribbon {
     pub(super) generation: u64,
     pub(super) press: Option<Rc<crate::input::Armed>>,
     pub(super) sink: Sink,
+    pub(super) value_policy: Option<crate::value::Policy>,
 }
 
 impl EventEmitter<SelectionChanged> for Ribbon {}
@@ -103,10 +104,12 @@ impl Ribbon {
             generation: 0,
             press: None,
             sink: Rc::new(sink),
+            value_policy: None,
         };
         this.reconcile_focus(None, window, cx);
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
+                this.session.cancel_value();
                 this.dismiss_menu(false, w, cx);
                 this.dismiss_temporary(false, w, cx);
                 this.close_flyout(false, w, cx);
@@ -290,6 +293,7 @@ impl Ribbon {
         }
         self.suspended = value;
         if value {
+            self.session.cancel_value();
             self.close_menu(window, cx);
             self.dismiss_temporary(false, window, cx);
             self.close_flyout(false, window, cx);

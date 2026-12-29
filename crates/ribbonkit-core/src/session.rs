@@ -1,8 +1,8 @@
 //! Per-window state and synchronous input routing. No UI handles or application
 //! bindings are retained by the model.
 use crate::{
-    CommandId, CommandKind, GroupId, Menu, MenuAction, PlacementId, PlacementRef,
-    ResolvedPlacement, RibbonDefinition, TabId,
+    CommandId, CommandKind, FieldId, GroupId, ItemId, Menu, MenuAction, PlacementId, PlacementRef,
+    ResolvedPlacement, RibbonDefinition, TabId, value::Values,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -17,6 +17,8 @@ pub enum Target {
     Group(GroupId),
     Placement(PlacementId),
     Command(CommandId),
+    Field(FieldId),
+    Choice(FieldId, ItemId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +61,7 @@ pub enum Input {
 pub enum SessionError {
     Unknown(Target),
     NotToggle(CommandId),
-    /// A dropdown or branch can be expanded but has no primary action.
+    /// Expanders and field presentations have no command action.
     NotActivatable(PlacementId),
     /// The placement belongs to a different tab than the current selection.
     InactiveTab(TabId),
@@ -162,6 +164,7 @@ pub struct RibbonSession {
     selected: Option<TabId>,
     // Only differences from the authored defaults consume session storage.
     overrides: HashMap<Target, NodeState>,
+    pub(crate) values: Values,
 }
 
 impl RibbonSession {
@@ -174,8 +177,10 @@ impl RibbonSession {
         definition: impl Into<Arc<RibbonDefinition>>,
         selected: Option<TabId>,
     ) -> Self {
+        let definition = definition.into();
         let mut session = Self {
-            definition: definition.into(),
+            values: Values::new(&definition),
+            definition,
             selected,
             overrides: HashMap::new(),
         };
@@ -199,10 +204,14 @@ impl RibbonSession {
     /// overrides. A different command kind cannot inherit an old checked value.
     pub fn replace_definition(&mut self, definition: impl Into<Arc<RibbonDefinition>>) {
         let next = definition.into();
+        self.values.replace(&self.definition, &next);
         self.overrides.retain(|target, state| {
             let Some(default) = defaults(&next, target) else {
                 return false;
             };
+            if !compatible_binding(&self.definition, &next, target) {
+                return false;
+            }
             if defaults(&self.definition, target).is_some_and(|old| old.visible == state.visible) {
                 state.visible = default.visible;
             }
@@ -291,6 +300,9 @@ impl RibbonSession {
         if tabs_changed {
             self.reconcile_selection();
         }
+        if changed {
+            self.cancel_ineligible_proposal();
+        }
         Ok(changed)
     }
 
@@ -303,6 +315,9 @@ impl RibbonSession {
                 let state = self.state(&target)?;
                 check_input(target, state)?;
                 let changed = self.selected_tab() != Some(&id);
+                if changed {
+                    self.cancel_value();
+                }
                 self.selected = Some(id);
                 Ok(DispatchOutcome {
                     changed,
@@ -378,7 +393,7 @@ impl RibbonSession {
             .map(|tab| tab.id.clone());
     }
 
-    fn route(&self, id: &PlacementId) -> Result<ResolvedPlacement<'_>, SessionError> {
+    pub(crate) fn route(&self, id: &PlacementId) -> Result<ResolvedPlacement<'_>, SessionError> {
         self.definition
             .resolve(id)
             .ok_or_else(|| SessionError::Unknown(Target::Placement(id.clone())))
@@ -441,7 +456,11 @@ impl RibbonSession {
         })
     }
 
-    fn effective_state(&self, id: &PlacementId, route: &ResolvedPlacement<'_>) -> NodeState {
+    pub(crate) fn effective_state(
+        &self,
+        id: &PlacementId,
+        route: &ResolvedPlacement<'_>,
+    ) -> NodeState {
         let mut state = self.gates(id, route);
         if let Some(command) = route.command {
             let source = self
@@ -451,12 +470,36 @@ impl RibbonSession {
                 .unwrap_or_else(|| command_defaults(command.kind));
             state.restrict(source);
             state.checked = source.checked;
+        } else if let Some(field) = route.field
+            && let Some(source) = self.overrides.get(&Target::Field(field.id.clone()))
+        {
+            state.restrict(*source);
         }
         state
     }
 }
 
-fn check_input(target: Target, state: NodeState) -> Result<(), SessionError> {
+// A rebound occurrence must not inherit the old field's local restrictions.
+fn compatible_binding(old: &RibbonDefinition, next: &RibbonDefinition, target: &Target) -> bool {
+    match target {
+        Target::Field(id) => old
+            .field(id)
+            .zip(next.field(id))
+            .is_some_and(|(a, b)| a.kind.compatible(&b.kind)),
+        Target::Placement(id) => {
+            let before = old.resolve(id).and_then(|r| r.field);
+            let after = next.resolve(id).and_then(|r| r.field);
+            match (before, after) {
+                (Some(a), Some(b)) => a.id == b.id && a.kind.compatible(&b.kind),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn check_input(target: Target, state: NodeState) -> Result<(), SessionError> {
     if !state.visible {
         Err(SessionError::Hidden(target))
     } else if !state.enabled {
@@ -469,6 +512,8 @@ fn check_input(target: Target, state: NodeState) -> Result<(), SessionError> {
 fn defaults(definition: &RibbonDefinition, target: &Target) -> Option<NodeState> {
     match target {
         Target::Tab(id) => definition.tab(id).map(|_| NodeState::ORDINARY),
+        Target::Field(id) => definition.field(id).map(|_| NodeState::ORDINARY),
+        Target::Choice(field, item) => definition.choice(field, item).map(|_| NodeState::ORDINARY),
         Target::Group(id) => definition.group(id).map(|_| NodeState::ORDINARY),
         Target::Command(id) => definition
             .command(id)

@@ -871,3 +871,9 @@ Each original GPU entry uses twelve nvidia-smi samples roughly 500 ms apart. Val
 ## M4-F menu lifetime
 
 On 29 December 2026 the [consumer test](../crates/ribbonkit-gpui/tests/consumer.rs) opened four levels, invoked the deepest row and let the host open a sibling during delivery. Across 16 cycles the replacement state retained the same number of live focus handles and cached text entries. After the first cycle it added zero cache misses or animation requests. `RibbonDiagnostics.handles` now counts each open menu panel and its eligible row handles. These counters measure the active projection and text cache. They do not measure process memory. See [M4-F results](m4.md#m4-f-results).
+
+## M4-G shared choice catalog
+
+On 29 December 2026 the [public field test](../crates/ribbonkit-core/tests/fields.rs) built 10,000 choices with identical captions and distinct IDs. Two sessions shared one definition. Five writes selected IDs 9999, 0, 5000, 5000 and 9999. Four changed the revision. Each lookup returned the same item address in both sessions, and the second session retained its empty selection. Debug and release passed.
+
+Source inspection of [value writes](../crates/ribbonkit-core/src/value.rs) confirms that the transaction stages only touched field IDs and values. Membership uses the definition's per-field index. The test checks identity and revision behavior. It does not measure allocator traffic, rendering time or gallery virtualization.

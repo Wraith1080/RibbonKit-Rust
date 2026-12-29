@@ -32,6 +32,7 @@ fn session() -> RibbonSession {
     tab.groups.push(group);
     let mut session = RibbonSession::new(
         RibbonDraft {
+            fields: Vec::new(),
             tabs: vec![tab],
             commands: vec![
                 Command::new("run", "Run", CommandKind::Action),
@@ -437,6 +438,7 @@ fn branches() -> RibbonSession {
     let mut tab = Tab::new("home", "Home");
     tab.groups.push(Group::new("tools", "Tools"));
     let mut draft = RibbonDraft {
+        fields: Vec::new(),
         tabs: vec![tab],
         commands: vec![Command::new("run", "Run", CommandKind::Action)],
     };
@@ -642,6 +644,7 @@ fn branch_slots_fall_back_and_remain_part_of_the_row() {
         .push(Placement::drop_down("paste", "Paste", menu));
     tab.groups.push(tools);
     let d = RibbonDraft {
+        fields: Vec::new(),
         tabs: vec![tab],
         commands: vec![Command::new("run", "Apply", CommandKind::Action)],
     };

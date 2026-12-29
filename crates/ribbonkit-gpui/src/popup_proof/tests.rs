@@ -84,6 +84,7 @@ fn child_hits_escape_and_reentrant_delivery_are_scoped_to_the_current_branch() {
                 CommandKind::Toggle
             };
             let draft = RibbonDraft {
+                fields: Vec::new(),
                 tabs: vec![tab],
                 commands: vec![Command::new("action", "Layout", kind)],
             };

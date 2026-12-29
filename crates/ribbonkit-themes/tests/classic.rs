@@ -127,6 +127,7 @@ fn session(groups: Vec<Group>) -> RibbonSession {
     other.groups.push(group("inactive", ResizeThenCollapse, 3));
     RibbonSession::new(
         RibbonDraft {
+            fields: Vec::new(),
             commands: vec![Command::new("edit", "Edit", CommandKind::Toggle)],
             tabs: vec![tab, other],
         }

@@ -33,6 +33,7 @@ fn definition() -> Arc<RibbonDefinition> {
     home.groups.push(font);
     Arc::new(
         RibbonDraft {
+            fields: Vec::new(),
             commands: vec![bold, paste],
             tabs: vec![home, Tab::new("tab.view", "View")],
         }

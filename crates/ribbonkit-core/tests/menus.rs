@@ -73,6 +73,7 @@ fn example() -> RibbonDraft {
     let mut tab = Tab::new("home", "Home");
     tab.groups.push(group);
     RibbonDraft {
+        fields: Vec::new(),
         commands: vec![
             Command::new("paste", "Paste", CommandKind::Action),
             Command::new("guides", "Show guides", CommandKind::Toggle),
